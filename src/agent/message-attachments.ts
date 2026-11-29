@@ -1,12 +1,12 @@
 import { historyMessages } from "./session-history.js";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { ManagedFile } from "../file-tools/store.js";
+import { textReadPath, type ManagedFile } from "../file-tools/store.js";
 import path from "node:path";
 import { TEXT_INPUT_EXTENSIONS } from "../file-tools/config.js";
 
 export function attachmentReadInfo(file: ManagedFile, directory?: string) {
   return directory && TEXT_INPUT_EXTENSIONS.has(path.extname(file.name).toLowerCase())
-    ? {readPath: path.join(directory, file.path), format: "plain-text"}
+    ? {readPath: path.join(directory, textReadPath(file)), format: "plain-text"}
     : {};
 }
 

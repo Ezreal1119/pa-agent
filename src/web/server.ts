@@ -964,7 +964,7 @@ export async function createWebServer(options: WebOptions = {}) {
             if (target && !target.exists) { await fs.writeFile(target.file, [session.sessionManager.getHeader(), ...session.sessionManager.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n", { flag: "wx", mode: 0o600 }); session.dispose(); item.session = undefined; }
             const controller = new AbortController(); req.once("aborted", () => controller.abort());
             let file;
-            try { file = await fileStore.upload(item.id, url.searchParams.get("name") ?? "", req, controller.signal); }
+            try { file = await fileStore.upload(item.id, url.searchParams.get("name") ?? "", req, controller.signal, {allowGb18030: true}); }
             catch (error) { throw new HttpError(400, redact(error)); }
             const targetFile = await managedFile(item); if (targetFile?.exists) item.persistedFile = targetFile.file; if (targetFile?.exists) await fs.utimes(targetFile.file, new Date(), new Date());
             return json(res, 201, { file });

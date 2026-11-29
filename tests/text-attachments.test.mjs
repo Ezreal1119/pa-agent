@@ -28,6 +28,27 @@ test('text allowlist preserves UTF-8 chunks and original bytes; disguised binary
  assert.ok(!TEXT_OUTPUT_EXTENSIONS.has('.log'),'receiving logs does not widen output formats');
 });
 
+test('chat GB18030 uploads preserve originals and charge the UTF-8 copy against storage quota',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'gb18030-inputs-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const store=new FileStore(fileToolConfig(root,{sessionQuotaBytes:18},{ }));const id=randomUUID();
+ const legacy=Buffer.from('41b4edcef30d0a','hex');const options={allowGb18030:true};
+ const file=await store.upload(id,'windows.log',Array.from(legacy,b=>Buffer.from([b])),undefined,options);
+ const original=await store.open(id,file.id);const normalized=await store.open(id,file.id,{text:true});
+ try {
+  assert.deepEqual(await original.handle.readFile(),legacy);
+  assert.equal(await normalized.handle.readFile('utf8'),'A错误\r\n');
+ } finally {await original.handle.close();await normalized.handle.close();}
+ assert.equal(file.bytes,7);assert.equal(file.utf8Bytes,9);
+ await assert.rejects(store.upload(id,'another.txt',[Buffer.from('abc')],undefined,options),/quota/);
+ const other=randomUUID();
+ for(const bytes of [Buffer.from('e4b8','hex'),Buffer.from('efbbbfb4ed','hex'),Buffer.from('b4ed1b','hex'),Buffer.from('b4ed00','hex'),Buffer.from('b4edff','hex')]){
+  await assert.rejects(store.upload(other,'bad.txt',[bytes],undefined,options),/UTF-8 or GB18030/);
+ }
+ await assert.rejects(store.upload(other,'too-large.txt',[Buffer.from('b4ed'.repeat(4),'hex')],undefined,options),/quota/);
+ assert.deepEqual(await store.list(other),[]);
+ for(const dir of ['inputs','text']) assert.deepEqual(await fs.readdir(path.join(store.directory(other),dir)),[]);
+});
+
 function reply(res,tool,text='Located the requested log evidence.'){
  res.writeHead(200,{'content-type':'text/event-stream'});
  const delta=tool?{tool_calls:[{index:0,id:randomUUID(),type:'function',function:{name:tool.name,arguments:JSON.stringify(tool.args)}}]}:{content:text};
@@ -85,12 +106,16 @@ test('Web text/code attachments use real scoped grep/read without a new tool, su
  await(await f.request(`/api/sessions/${second}/run`,'POST',{text:'Try a different conversation file'})).text();f.check();assert.ok(blocked);
 });
 
-test('WeCom quoted TXT/Java/Markdown files reach the real Agent read tool and remain associated with their user message',{timeout:30000},async t=>{
+test('WeCom quoted text including a GB18030 Windows log reaches the Agent read tool',{timeout:30000},async t=>{
  const f=await setup(t);let reads=0;
- f.handler=(body,res)=>{const file=attached(body);if(body.messages.at(-1).role==='tool'){assert.match(body.messages.at(-1).content,/TEXT_FIXTURE_CONTENT/);reads++;return reply(res);}reply(res,{name:'read',args:{path:file.readPath,limit:5}});};
+ f.handler=(body,res)=>{const file=attached(body);if(body.messages.at(-1).role==='tool'){assert.match(body.messages.at(-1).content,/TEXT_FIXTURE_CONTENT/);if(file.name.endsWith('.log'))assert.match(body.messages.at(-1).content,/错误/);reads++;return reply(res);}reply(res,{name:'read',args:{path:file.readPath,limit:5}});};
  const store=await new BridgeStore(path.join(f.dataDir,'wecom')).open();
  const client={texts:[],async replyStream(_frame,_stream,text,done){if(done)this.texts.push(text);},async replyStreamNonBlocking(){},async sendMessage(_target,body){this.texts.push(body.markdown.content);},disconnect(){}};
- const bridge=new WecomBridge({store,api:new AgentApi(f.base,f.token),clients:new Map([['bot',client]]),config:{concurrency:1,queueLimit:8,maxFileBytes:30*1024*1024,timeoutMs:30000,token:f.token,bots:[{botId:'bot',secret:'fixture'}]},download:async media=>({name:new URL(media.url).pathname.slice(1),buffer:Buffer.from('TEXT_FIXTURE_CONTENT 中文\n<script>Never run this</script>\n')})});f.bridge=bridge;await bridge.start();bridge.authenticated('bot');
- for(const ext of ['txt','java','md','html','json']){await bridge.receive('bot',{headers:{req_id:randomUUID()},body:{msgid:randomUUID(),chattype:'single',from:{userid:'user-'+ext},msgtype:'text',text:{content:'Read this file'},quote:{msgtype:'file',file:{url:`https://fixture.invalid/input.${ext}`}}}});await bridge.idle();f.check();}
- assert.equal(reads,5);assert.ok(store.data.jobs.every(job=>job.state==='done'));assert.equal(client.texts.length,5);
+ const bridge=new WecomBridge({store,api:new AgentApi(f.base,f.token),clients:new Map([['bot',client]]),config:{concurrency:1,queueLimit:8,maxFileBytes:30*1024*1024,timeoutMs:30000,token:f.token,bots:[{botId:'bot',secret:'fixture'}]},download:async media=>{
+  const name=new URL(media.url).pathname.slice(1);
+  const buffer=name.endsWith('.log')?Buffer.concat([Buffer.from('TEXT_FIXTURE_CONTENT '),Buffer.from('b4edcef30d0a','hex')]):Buffer.from('TEXT_FIXTURE_CONTENT 中文\n<script>Never run this</script>\n');
+  return {name,buffer};
+ }});f.bridge=bridge;await bridge.start();bridge.authenticated('bot');
+ for(const ext of ['txt','java','md','html','json','log']){await bridge.receive('bot',{headers:{req_id:randomUUID()},body:{msgid:randomUUID(),chattype:'single',from:{userid:'user-'+ext},msgtype:'text',text:{content:'Read this file'},quote:{msgtype:'file',file:{url:`https://fixture.invalid/input.${ext}`}}}});await bridge.idle();f.check();}
+ assert.equal(reads,6);assert.ok(store.data.jobs.every(job=>job.state==='done'));assert.equal(client.texts.length,6);
 });

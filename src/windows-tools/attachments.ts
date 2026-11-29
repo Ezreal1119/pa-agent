@@ -28,7 +28,7 @@ export async function windowsAttachments(store: FileStore | undefined, sessionId
       name: file.name,
       bytes: file.bytes,
       async open() {
-        try { return (await store.open(sessionId, id)).handle; }
+        try { return (await store.open(sessionId, id, {text: true})).handle; }
         catch { throw new Error("The delegated attachment is no longer readable."); }
       },
     };

@@ -128,7 +128,7 @@ test('Windows Tools returns text after the read budget and keeps truncated analy
  }
 });
 
-test('Windows Tools searches a delegated WeCom log by ID and cannot read other attachments', async t => {
+test('Windows Tools searches a delegated GB18030 WeCom log by ID and cannot read other attachments', async t => {
  const f = await fixture(t, {}, {fileTools:{enabled:true, tools:['pdf_read']}});
  const workspace = path.join(f.dataDir, 'windows-tools/workspace');
  for (const name of ['PCTool', 'SNTool']) {
@@ -141,7 +141,7 @@ test('Windows Tools searches a delegated WeCom log by ID and cannot read other a
  const {id} = await api.json('/sessions', 'POST', {});
  const other = (await api.json('/sessions', 'POST', {})).id;
  const filename = 'PCTool.log';
- const log = Buffer.from('ordinary status message\r\n'.repeat(1240) + 'PCTOOL_FIXTURE_ERROR at startup\r\nending\r\n');
+ const log = Buffer.concat([Buffer.from('ordinary status message\r\n'.repeat(1240) + 'PCTOOL_FIXTURE_ERROR '), Buffer.from('b4edcef3','hex'), Buffer.from(' at startup\r\nending\r\n')]);
  const selected = await api.upload(id, filename, log);
  const unselected = await api.upload(id, filename, Buffer.from('UNSELECTED_FIXTURE_DATA\n'));
  const unbound = await api.upload(id, filename, Buffer.from('UNBOUND_FIXTURE_DATA\n'));
@@ -157,7 +157,7 @@ test('Windows Tools searches a delegated WeCom log by ID and cannot read other a
   if (system(body).includes('你是 Windows Tools Agent')) {
    if (!results.length) {
     childFirst = body;
-    return tool(res, 'grep', {path:alias, pattern:'PCTOOL_FIXTURE_ERROR', literal:true, limit:2});
+    return tool(res, 'grep', {path:alias, pattern:'错误', literal:true, limit:2});
    }
    if (results.length === 1) return tool(res, 'read', {path:`attachment:${unselected.id}`, limit:2});
    if (results.length === 2) return tool(res, 'read', {path:alias, offset:1241, limit:1});
@@ -185,9 +185,9 @@ test('Windows Tools searches a delegated WeCom log by ID and cannot read other a
   assert.deepEqual(JSON.parse(lastUser(childFirst).content).attachments, [{path:alias, name:filename, bytes:log.length}]);
   assert.ok(!JSON.stringify(childFirst.messages).includes(selected.path));
   const childReads = currentTools(childFinal);
-  assert.match(childReads[0].content, /1241:PCTOOL_FIXTURE_ERROR at startup/);
+  assert.match(childReads[0].content, /1241:PCTOOL_FIXTURE_ERROR 错误 at startup/);
   assert.match(childReads[1].content, /not delegated for the current task/);
-  assert.match(childReads[2].content, /1241: PCTOOL_FIXTURE_ERROR at startup/);
+  assert.match(childReads[2].content, /1241: PCTOOL_FIXTURE_ERROR 错误 at startup/);
   assert.doesNotMatch(JSON.stringify(childFinal.messages), /UNSELECTED_FIXTURE_DATA|UNBOUND_FIXTURE_DATA|FOREIGN_FIXTURE_DATA/);
   const parentResults = currentTools(mainFinal);
   assert.match(parentResults[0].content, /attached to a message in this conversation/);

@@ -4,8 +4,12 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import { BINARY_FILE_EXTENSIONS, FILE_EXTENSIONS, OUTPUT_EXTENSIONS, TEXT_INPUT_EXTENSIONS, type FileToolConfig } from "./config.js";
+import { invalidGb18030, writeGb18030AsUtf8 } from "./text-encoding.js";
 
-export interface ManagedFile { id: string; name: string; path: string; direction: "inputs" | "outputs"; bytes: number; sha256: string; createdAt: string; messageScoped?: boolean; }
+export interface ManagedFile { id: string; name: string; path: string; direction: "inputs" | "outputs"; bytes: number; sha256: string; createdAt: string; messageScoped?: boolean; utf8Bytes?: number; }
+const normalizedTextPath = (id: string) => `text/${id}.txt`;
+export const textReadPath = (file: ManagedFile) => file.utf8Bytes === undefined ? file.path : normalizedTextPath(file.id);
+const storedBytes = (file: ManagedFile) => file.bytes + (file.utf8Bytes ?? 0);
 const locks = new Map<string, Promise<unknown>>();
 const activeJobs = new Set<string>();
 export const inside = (root: string, file: string) => { const relative = path.relative(root, file); return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative)); };
@@ -43,7 +47,8 @@ export class FileStore {
       await this.checkExistingDirectory(dir);
       const stat = await fs.lstat(manifest); if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 1024 * 1024) throw new Error("Invalid file manifest.");
       const value: unknown = JSON.parse(await fs.readFile(manifest, "utf8"));
-      if (!Array.isArray(value) || value.some(file => !file || typeof file !== "object" || !/^[a-f0-9-]{36}$/.test(file.id) || !["inputs", "outputs"].includes(file.direction) || file.path !== `${file.direction}/${file.id}${path.extname(file.name).toLowerCase()}` || safeName(file.name, file.direction) !== file.name || !Number.isSafeInteger(file.bytes) || file.bytes < 0 || !/^[a-f0-9]{64}$/.test(file.sha256))) throw new Error("Invalid file manifest.");
+      if (!Array.isArray(value) || value.some(file => !file || typeof file !== "object" || !/^[a-f0-9-]{36}$/.test(file.id) || !["inputs", "outputs"].includes(file.direction) || file.path !== `${file.direction}/${file.id}${path.extname(file.name).toLowerCase()}` || safeName(file.name, file.direction) !== file.name || !Number.isSafeInteger(file.bytes) || file.bytes < 0 || !/^[a-f0-9]{64}$/.test(file.sha256) ||
+          file.utf8Bytes !== undefined && (file.direction !== "inputs" || !TEXT_INPUT_EXTENSIONS.has(path.extname(file.name).toLowerCase()) || !Number.isSafeInteger(file.utf8Bytes) || file.utf8Bytes < 1))) throw new Error("Invalid file manifest.");
       return value as ManagedFile[];
     } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
   }
@@ -56,38 +61,54 @@ export class FileStore {
     try { await fs.writeFile(temporary, JSON.stringify(files), { flag: "wx", mode: 0o600 }); await fs.rename(temporary, path.join(directory, "manifest.json")); }
     finally { await fs.rm(temporary, { force: true }); }
   }
-  async upload(sessionId: string, inputName: string, stream: AsyncIterable<Uint8Array>, signal?: AbortSignal): Promise<ManagedFile> {
+  async upload(sessionId: string, inputName: string, stream: AsyncIterable<Uint8Array>, signal?: AbortSignal, {allowGb18030 = false} = {}): Promise<ManagedFile> {
     const name = safeName(inputName); return serial(this.directory(sessionId), async () => {
       const files = await this.list(sessionId); if (files.length >= 200) throw new Error("Session file count limit reached.");
-      const used = files.reduce((sum, file) => sum + file.bytes, await this.cacheBytes(sessionId)); const id = randomUUID();
+      const used = files.reduce((sum, file) => sum + storedBytes(file), await this.cacheBytes(sessionId)); const id = randomUUID();
       const relative = `inputs/${id}${path.extname(name).toLowerCase()}`; const target = path.join(this.directory(sessionId), relative);
       await safeDirectory(path.dirname(target)); const handle = await fs.open(target, "wx", 0o400); const hash = createHash("sha256"); let bytes = 0; let done = false;
       const decoder = TEXT_INPUT_EXTENSIONS.has(path.extname(name).toLowerCase()) ? new TextDecoder("utf-8", {fatal: true}) : undefined;
-      const validateText = (chunk?: Uint8Array) => {
-        if (!decoder) return;
-        try {
-          if (chunk?.includes(0)) throw new Error("NUL");
-          decoder.decode(chunk, {stream: chunk !== undefined});
-        } catch { throw new Error("Text attachments must be UTF-8 without NUL bytes. Save the file as UTF-8 and upload again."); }
-      };
+      let legacyText = false;
+      let normalizedTarget: string | undefined;
+      const invalidText = allowGb18030 ? invalidGb18030
+        : () => new Error("Text attachments must be UTF-8 without NUL bytes. Save the file as UTF-8 and upload again.");
       try {
         for await (const chunk of stream) { if (signal?.aborted) throw new Error("Upload cancelled."); bytes += chunk.length;
           if (bytes > this.config.maxFileBytes || used + bytes > this.config.sessionQuotaBytes) throw new Error("File size or session quota exceeded.");
-          validateText(chunk);
+          if (decoder) {
+            if (chunk.includes(0)) throw invalidText();
+            if (!legacyText) {
+              try { decoder.decode(chunk, {stream: true}); }
+              catch { if (!allowGb18030) throw invalidText(); legacyText = true; }
+            }
+          }
           hash.update(chunk); await handle.writeFile(chunk);
         }
-        validateText();
+        // A dangling UTF-8 sequence alone is not enough to infer a legacy encoding.
+        if (decoder && !legacyText) { try { decoder.decode(); } catch { throw invalidText(); } }
         if (!bytes) throw new Error("File is empty."); await handle.close();
         const file: ManagedFile = { id, name, path: relative, direction: "inputs", bytes, sha256: hash.digest("hex"), createdAt: new Date().toISOString(), messageScoped: true };
+        if (legacyText) {
+          const converted = path.join(this.directory(sessionId), normalizedTextPath(id));
+          await safeDirectory(path.dirname(converted));
+          const output = await fs.open(converted, "wx", 0o400);
+          normalizedTarget = converted;
+          try { file.utf8Bytes = await writeGb18030AsUtf8(target, output, this.config.sessionQuotaBytes - used - bytes, signal); }
+          finally { await output.close(); }
+        }
+        signal?.throwIfAborted();
         await this.writeManifest(sessionId, [...files, file]); done = true; return file;
-      } finally { await handle.close().catch(() => {}); if (!done) await fs.rm(target, { force: true }); }
+      } finally {
+        await handle.close().catch(() => {});
+        if (!done) await Promise.all([fs.rm(target, { force: true }), normalizedTarget && fs.rm(normalizedTarget, { force: true })]);
+      }
     });
   }
-  async open(sessionId: string, id: string) {
+  async open(sessionId: string, id: string, {text = false} = {}) {
     const file = (await this.list(sessionId)).find(value => value.id === id); if (!file) throw new Error("File does not belong to this session.");
-    const absolute = path.join(this.directory(sessionId), file.path); await this.checkExistingDirectory(path.dirname(absolute));
+    const absolute = path.join(this.directory(sessionId), text ? textReadPath(file) : file.path); await this.checkExistingDirectory(path.dirname(absolute));
     const handle = await fs.open(absolute, constants.O_RDONLY | constants.O_NOFOLLOW); const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== file.bytes) { await handle.close(); throw new Error("Managed file changed unexpectedly."); }
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== (text ? file.utf8Bytes ?? file.bytes : file.bytes)) { await handle.close(); throw new Error("Managed file changed unexpectedly."); }
     return { file, handle, absolute };
   }
   async resolve(sessionId: string, requested: string): Promise<{ absolute: string; display: string }> {
@@ -144,7 +165,7 @@ export class FileStore {
     const name = safeName(inputName, "outputs");
     return serial(this.directory(sessionId), async () => {
       const files = await this.list(sessionId); if (files.length >= 200) throw new Error("Session file count limit reached."); if (files.some(file => file.direction === "outputs" && file.name === name)) throw new Error("Output filename already exists; overwriting is not allowed.");
-      const stat = await fs.lstat(resultPath); if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > this.config.maxFileBytes || files.reduce((sum, file) => sum + file.bytes, stat.size + await this.cacheBytes(sessionId)) > this.config.sessionQuotaBytes) throw new Error("Output exceeds file or session quota.");
+      const stat = await fs.lstat(resultPath); if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > this.config.maxFileBytes || files.reduce((sum, file) => sum + storedBytes(file), stat.size + await this.cacheBytes(sessionId)) > this.config.sessionQuotaBytes) throw new Error("Output exceeds file or session quota.");
       const bytes = await fs.readFile(resultPath); const id = randomUUID(); const relative = `outputs/${id}${path.extname(name).toLowerCase()}`; const target = path.join(this.directory(sessionId), relative); await safeDirectory(path.dirname(target));
       await fs.copyFile(resultPath, target, constants.COPYFILE_EXCL); await fs.chmod(target, 0o400);
       const file: ManagedFile = { id, name, path: relative, direction: "outputs", bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), createdAt: new Date().toISOString() };
@@ -164,7 +185,7 @@ export class FileStore {
   private async cacheBytes(sessionId: string) { return (await this.cacheEntries(sessionId)).reduce((sum, entry) => sum + entry.size, 0); }
   private async pruneCache(sessionId: string, now = Date.now()) {
     const entries = await this.cacheEntries(sessionId); let bytes = entries.reduce((sum, entry) => sum + entry.size, 0);
-    const used = (await this.list(sessionId)).reduce((sum, file) => sum + file.bytes, 0); const limit = Math.max(0, Math.min(32 * 1024 * 1024, this.config.sessionQuotaBytes - used));
+    const used = (await this.list(sessionId)).reduce((sum, file) => sum + storedBytes(file), 0); const limit = Math.max(0, Math.min(32 * 1024 * 1024, this.config.sessionQuotaBytes - used));
     for (const entry of entries) if (bytes > limit || entry.at < now - 86400000) { await fs.unlink(entry.file); bytes -= entry.size; }
   }
   async touch(sessionId: string) { const dir = this.directory(sessionId); try { await this.checkExistingDirectory(dir); await fs.utimes(dir, new Date(), new Date()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } }
