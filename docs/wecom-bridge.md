@@ -46,6 +46,18 @@ chmod 600 .env
 
 到 Web 的 **Agent 设置**启用至少一个所需文件工具（各项独立开关）；已保存的 Web 设置优先于 `FILE_TOOLS_ENABLED`。图片识别及文档中的视觉分析仍需要已有 `VISION_LLM_*` 配置，扫描 PDF 能否识别也取决于视觉配置。Bridge 不绕过任何工具开关、文件权限和输出校验。
 
+### 工程小管家私聊通知
+
+在同一台 VPS 上，可以复用此 Bridge 已连接的机器人发送工程小管家的站内通知。在 ProductExpertCloud 的 `.env` 设置 `FAE_WECOM_DM_API_TOKEN`，与工程小管家的 `WECOM_DM_API_TOKEN` 一致，并在工程小管家启用 `WECOM_DM_MODE=shared_bot`。
+
+```dotenv
+FAE_WECOM_DM_API_TOKEN=与工程小管家一致的内部凭据
+# FAE_WECOM_DM_URL=http://127.0.0.1:4174
+# FAE_WECOM_DM_BOT_ID=多机器人时指定已配置的BotID
+```
+
+默认使用第一个已配置的机器人。重启 `wecom-bridge` 即可加载配置。工程小管家不可用时，Bridge 会继续处理原有聊天和通知。移除上述 FAE 参数并重启 Bridge 即可关闭这一路通知。
+
 ## 安装两个 systemd unit（首次接入必须做）
 
 仅 `git pull` 不会更新 `/etc/systemd/system` 中的 unit。本次需要安装两个文件，并创建运行目录：
