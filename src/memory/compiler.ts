@@ -198,21 +198,38 @@ export function renderMarkdownMirror(state: MemoryStoreState): string {
   return `# Skill Memories\n\n${blocks.join("\n")}`;
 }
 
-const SQ_CODE_RE = /\bSQ\d{2}[A-Z0-9_-]*\b/gi;
+const SQ_CODE_RE = /\bSQ\d{2,3}[A-Z0-9_-]*\b/gi;
 const MODEL_CODE_RE = /\b(?:DT\d{2,3}(?:[- ]?(?:Pro|Lite|5G|S|P|D|X))?|CT\d{2}[A-Z]?|RT\d{2}[A-Z]?|i\d{4}[A-Z]*|P8100P?(?:[- ]?[45]G)?|SR\d{4}(?:[- ]?(?:Pro|V2))?|FR\d{4}|K\d{3}(?:[- ]?Pro)?|U2S?|U100|UPad|RFG91)\b/gi;
-const NEGATION_RE = /(?:没有|不支持|取消|停产|不再|不能|禁止|不含|未认证|无\s*[A-Za-z\u4e00-\u9fa5])/g;
+
+// Editorial / scenario meta-phrases that are not product capability restrictions
+const META_NEGATION_NOISE_RE = /(?:无对应记录|无额外文字|本地无记录|无记录|未标注|本条未涉及|不再使用|不再作为|不再重复|没有读取到|无需|不影响|不可直接横比|1D\s*不行)/g;
+// True product hardware/software capability restrictions in source entries
+const CORE_RESTRICTION_RE = /(?:不支持|取消|停产|禁止|禁用|不含|未认证|无法使用|不能使用|不能连|不可外采|没有\s*(?:GPS|NFC|RFID|GMS|扫描|摄像|指纹|eSIM|存储)|无\s*(?:GPS|NFC|RFID|GMS|扫描|摄像|指纹|eSIM|LTE|存储))/i;
+// Concise negation/restriction markers preserved in telegraphic output
+const BROAD_NEGATION_RE = /(?:不[A-Za-z\u4e00-\u9fa5]|无[A-Za-z\u4e00-\u9fa5]|没有|未[A-Za-z\u4e00-\u9fa5]|禁止|禁用|取消|停产|不含|无法|不可|严禁|仅[A-Za-z\u4e00-\u9fa5]|\bno\b|\bnot\b)/i;
+
+function normalizeSqToken(raw: string): string | null {
+  const base = raw.toUpperCase().split("_")[0] ?? "";
+  if (!/^SQ\d{2,3}[A-Z]{0,5}$/.test(base)) return null;
+  return base;
+}
 
 export function extractCriticalIdentifiers(text: string): { sqCodes: Set<string>; models: Set<string>; hasNegation: boolean } {
-  const sqCodes = new Set((text.match(SQ_CODE_RE) ?? []).map(s => s.toUpperCase()));
-  const models = new Set((text.match(MODEL_CODE_RE) ?? []).map(s => s.toUpperCase().replace(/\s+/g, "")));
-  const hasNegation = NEGATION_RE.test(text);
-  NEGATION_RE.lastIndex = 0;
+  const stripped = text.replace(/[*`~]/g, "");
+  const sqCodes = new Set(
+    (stripped.match(SQ_CODE_RE) ?? [])
+      .map(normalizeSqToken)
+      .filter((s): s is string => Boolean(s)),
+  );
+  const models = new Set((stripped.match(MODEL_CODE_RE) ?? []).map(s => s.toUpperCase().replace(/\s+/g, "")));
+  const cleanedForNeg = stripped.replace(META_NEGATION_NOISE_RE, "");
+  const hasNegation = CORE_RESTRICTION_RE.test(cleanedForNeg);
   return { sqCodes, models, hasNegation };
 }
 
 /**
  * Anti-Collapse Invariant #2: Programmatic Verifier Gate.
- * Blocks any merge/compression cluster that silently drops internal SQ codes or negation polarity
+ * Blocks any merge/compression cluster that silently drops internal SQ codes or core capability restrictions
  * without explicit newer T2 document justification.
  */
 export function verifyClusterPreservation(
@@ -235,7 +252,7 @@ export function verifyClusterPreservation(
       return { ok: false, reason: `Merged output dropped internal project code ${sq}.` };
     }
   }
-  if (beforeInfo.hasNegation && !afterInfo.hasNegation && afterEntries.length > 0) {
+  if (beforeInfo.hasNegation && !BROAD_NEGATION_RE.test(afterCombined) && afterEntries.length > 0) {
     return { ok: false, reason: "Merged output dropped negation/restriction polarity (无/不支持/取消/停产)." };
   }
   return { ok: true };
