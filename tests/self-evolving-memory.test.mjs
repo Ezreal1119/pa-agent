@@ -339,15 +339,13 @@ test('bootstrap preview, confirm, dirty-only nightly skip, verifier protection, 
         if (e.id === 'mem_generic_ce') {
           decisions.push({ type: 'delete_generic', sourceIds: [e.id], reason: 'CE/RED 通用常识' });
         } else {
+          // Deliberately return minimal DeepSeek-style merged object (omitting kind/domain/asOf + extra field)
           decisions.push({
             type: 'keep_or_merge',
             sourceIds: [e.id],
-            reason: '编译为紧凑电报体',
+            rationale: '编译为紧凑电报体',
+            extraNote: 'realistic extra field must not break schema validation',
             merged: {
-              kind: e.kind,
-              domain: e.domain,
-              scope: e.scope.length ? e.scope : ['product'],
-              asOf: e.asOf,
               text: e.text.slice(0, 200),
             },
           });

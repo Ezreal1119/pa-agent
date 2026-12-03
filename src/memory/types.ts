@@ -75,8 +75,8 @@ export const DEFAULT_MEMORY_POLICY: MemoryPolicyConfig = {
   nightlyEnabled: true,
   nightlyTime: "00:00",
   timeZone: "Asia/Shanghai",
-  promptBudgetBytes: 24576,
-  indexBudgetBytes: 8192,
+  promptBudgetBytes: 32768,
+  indexBudgetBytes: 10240,
   coldIndexDays: 30,
   hotIndexPromoteHits: 5,
   coldFactDemoteDays: 45,
@@ -131,7 +131,9 @@ export interface MutationLedgerEntry {
 export interface OptimizerClusterChange {
   kind:
     | "delete_generic"
+    | "retire_superseded"
     | "merge_compress"
+    | "compress_entry"
     | "reconcile_doc"
     | "overflow_archive"
     | "evict_cold_index"
@@ -141,6 +143,7 @@ export interface OptimizerClusterChange {
     | "repair_ref";
   reason: string;
   beforeIds: string[];
+  beforePreview?: string;
   afterEntries: MemoryEntry[];
   archiveSlug?: string;
   archiveTitle?: string;

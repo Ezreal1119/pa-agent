@@ -477,28 +477,72 @@
       summary.style.fontSize = '12px';
       summary.style.margin = '8px 0';
       const m = run.metrics;
-      summary.textContent = `${run.summary} | Generic removed: ${m.deletedGenericCount}, Merged clusters: ${m.mergedClusterCount}, Overflow archived: ${m.overflowArchivedCount}, Reconciled docs: ${m.reconciledDocCount}, Hot promoted: ${m.promotedHotCount || 0}, Cold demoted: ${m.demotedColdCount || 0}, Mined indexes: ${m.addedIndexCount}, Evicted cold indexes: ${m.evictedIndexCount}, Verifier blocked: ${m.verifierBlockedCount} | LLM calls: ${m.modelRequests} (${(m.inputTokens + m.outputTokens).toLocaleString()} tok)`;
+      summary.textContent = `${run.summary} | Generic/Superseded removed: ${m.deletedGenericCount}, Merged clusters: ${m.mergedClusterCount}, Archived to docs: ${m.overflowArchivedCount}, Reconciled docs: ${m.reconciledDocCount}, Hot promoted: ${m.promotedHotCount || 0}, Cold demoted: ${m.demotedColdCount || 0}, Mined indexes: ${m.addedIndexCount}, Evicted cold indexes: ${m.evictedIndexCount}, Verifier blocked: ${m.verifierBlockedCount} | LLM calls: ${m.modelRequests} (${(m.inputTokens + m.outputTokens).toLocaleString()} tok)`;
       report.append(summary);
 
-      for (const ch of run.changes || []) {
-        const card = document.createElement('div');
-        card.className = `mem-change-row${ch.verifierRejected ? ' rejected' : ''}`;
-        const label = document.createElement('strong');
-        label.textContent = ch.verifierRejected
-          ? `[VERIFIER BLOCKED · ${ch.kind}] ${ch.verifierRejected}`
-          : `[${ch.kind}] (from: ${ch.beforeIds.join(', ') || 'trajectory'})`;
-        const reason = document.createElement('div');
-        reason.style.color = '#60725c';
-        reason.textContent = `Reason: ${ch.reason}`;
-        card.append(label, reason);
-        for (const after of ch.afterEntries || []) {
-          const out = document.createElement('div');
-          out.style.marginTop = '4px';
-          out.textContent = `→ [${after.id} | ${(after.scope || []).join(',')}] ${after.text}`;
-          card.append(out);
-        }
-        report.append(card);
-      }
+      const allChanges = run.changes || [];
+      const groups = [
+        { id: 'structural', label: 'Key Structural Changes', match: c => c.kind !== 'compress_entry' },
+        { id: 'deleted', label: 'Deleted / Superseded', match: c => c.kind === 'delete_generic' || c.kind === 'retire_superseded' },
+        { id: 'merged', label: 'Merged Clusters', match: c => c.kind === 'merge_compress' && !c.verifierRejected },
+        { id: 'archived', label: 'Archived to Docs', match: c => c.kind === 'overflow_archive' || c.kind === 'demote_cold_fact' },
+        { id: 'indexes', label: 'Indexes & Promotions', match: c => ['add_trajectory_index', 'promote_hot_index', 'evict_cold_index', 'reconcile_doc'].includes(c.kind) },
+        { id: 'compressed', label: '1-to-1 Compressed', match: c => c.kind === 'compress_entry' },
+        { id: 'all', label: 'All Items', match: () => true },
+      ];
+
+      let activeFilter = 'structural';
+      const filterBar = document.createElement('div');
+      filterBar.className = 'mem-change-filter-bar';
+      const listWrap = document.createElement('div');
+      listWrap.className = 'mem-change-scroll';
+
+      const renderFilteredChanges = () => {
+        filterBar.replaceChildren(...groups.map(g => {
+          const count = allChanges.filter(g.match).length;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `mem-filter-pill${activeFilter === g.id ? ' active' : ''}`;
+          btn.textContent = `${g.label} (${count})`;
+          btn.onclick = () => {
+            activeFilter = g.id;
+            renderFilteredChanges();
+          };
+          return btn;
+        }));
+
+        const chosen = groups.find(g => g.id === activeFilter) || groups[0];
+        const visible = allChanges.filter(chosen.match);
+        listWrap.replaceChildren(...(visible.length ? visible.map(ch => {
+          const card = document.createElement('div');
+          card.className = `mem-change-row${ch.verifierRejected ? ' rejected' : ''}`;
+          const label = document.createElement('strong');
+          label.textContent = ch.verifierRejected
+            ? `[VERIFIER BLOCKED · ${ch.kind}] ${ch.verifierRejected}`
+            : `[${ch.kind}] (${ch.beforeIds.join(', ') || 'trajectory'})`;
+          card.append(label);
+          if (ch.beforePreview) {
+            const bef = document.createElement('div');
+            bef.className = 'mem-change-before';
+            bef.textContent = `Before: ${ch.beforePreview}`;
+            card.append(bef);
+          }
+          const reason = document.createElement('div');
+          reason.style.color = '#60725c';
+          reason.textContent = `Reason: ${ch.reason}`;
+          card.append(reason);
+          for (const after of ch.afterEntries || []) {
+            const out = document.createElement('div');
+            out.style.marginTop = '4px';
+            out.textContent = `→ [${after.id} | ${(after.scope || []).join(',')}] ${after.text}`;
+            card.append(out);
+          }
+          return card;
+        }) : [emptyMsg('No items in this category.')]));
+      };
+
+      renderFilteredChanges();
+      report.append(filterBar, listWrap);
 
       $('opt-cancel-btn').hidden = run.status !== 'running';
       if (run.status === 'running') {
