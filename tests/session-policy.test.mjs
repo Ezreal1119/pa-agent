@@ -81,7 +81,7 @@ test('each run injects the product skill and memory while UMS stays on demand; s
     const text = systemText(body);
     assert.equal(text.split('## Skill: ums-expert').length - 1, 0);
     assert.equal(text.split('## Skill: urovo-product-expert').length - 1, 1);
-    assert.equal(text.split('## Extra agent memory\nSource:').length - 1, 1);
+    assert.equal(text.split('# Enterprise Memory (rev:').length - 1, 1);
     assert.ok(text.includes(n >= 3 ? 'extra-MEMORY-v2' : 'extra-MEMORY-v1'));
     assert.ok(!text.includes('ums-expert-MEMORY-v1'));
     assert.ok(!text.includes('ums-expert-RULE-v1'));

@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Memory Observatory · Product Expert</title>
+  <link rel="icon" type="image/png" href="/favicon.png?v=patrick-1">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/memory.css">
+  <script defer src="/memory.js"></script>
+</head>
+<body>
+  <main class="contacts-page memory-page">
+    <header class="contacts-page-header">
+      <a class="brand" href="/"><span class="brand-mark">p<span>e</span></span><span>Product Expert<small>MEMORY OBSERVATORY</small></span></a>
+      <div class="mem-header-actions">
+        <button id="mem-preview-prompt-btn" type="button" class="secondary-button">View AI Prompt</button>
+        <button id="mem-export-btn" type="button" class="secondary-button">Export Markdown</button>
+        <button id="mem-add-btn" type="button" class="primary-button">+ New Entry</button>
+        <a class="contacts-back" href="/">← Back to workspace</a>
+      </div>
+    </header>
+
+    <div class="mem-hero">
+      <div>
+        <span class="eyebrow"><span></span> SELF-EVOLVING COGNITIVE MEMORY &amp; INDEXING</span>
+        <h1>Memory Observatory</h1>
+        <p class="contacts-description">Monitor, audit, and tune the autonomous memory loop: daytime evidence self-healing, fast navigation shortcut indexes, reference document archiving, and nightly 00:00 anti-collapse optimization.</p>
+      </div>
+    </div>
+
+    <div id="mem-banner" class="mem-banner" hidden>
+      <div class="mem-banner-body">
+        <strong id="mem-banner-title"></strong>
+        <p id="mem-banner-desc"></p>
+      </div>
+      <div class="mem-banner-actions">
+        <button id="mem-banner-action" type="button" class="primary-button"></button>
+      </div>
+    </div>
+
+    <p id="mem-error" class="form-error" role="alert" hidden></p>
+    <p id="mem-toast" class="mem-status-line" role="status"></p>
+
+    <section class="mem-metrics" aria-label="Memory telemetry">
+      <div class="mem-metric-card">
+        <span>AI Prompt Footprint</span>
+        <strong id="stat-prompt-bytes">—</strong>
+        <small id="stat-prompt-budget">—</small>
+      </div>
+      <div class="mem-metric-card">
+        <span>Active Facts &amp; Errata</span>
+        <strong id="stat-facts">—</strong>
+        <small id="stat-locked">—</small>
+      </div>
+      <div class="mem-metric-card">
+        <span>Navigation Indexes</span>
+        <strong id="stat-indexes">—</strong>
+        <small id="stat-hits">—</small>
+      </div>
+      <div class="mem-metric-card">
+        <span>Overflow Archive Docs</span>
+        <strong id="stat-archives">—</strong>
+        <small id="stat-archive-cap">_shared/memory-archives/</small>
+      </div>
+      <div class="mem-metric-card">
+        <span>Nightly 00:00 Schedule</span>
+        <strong id="stat-schedule">—</strong>
+        <small id="stat-last-opt">—</small>
+      </div>
+    </section>
+
+    <nav class="mem-tabs" role="tablist" aria-label="Memory observatory views">
+      <button type="button" role="tab" data-tab="active" aria-selected="true" class="active">Active Store &amp; Indexes</button>
+      <button type="button" role="tab" data-tab="evolution" aria-selected="false">Evolution &amp; Optimizer Runs</button>
+      <button type="button" role="tab" data-tab="archive" aria-selected="false">Candidates &amp; Tombstones <span id="tab-badge-candidates" class="mem-pill" hidden>0</span></button>
+      <button type="button" role="tab" data-tab="policy" aria-selected="false">Policy &amp; Guardrail Tuning</button>
+    </nav>
+
+    <!-- TAB 1: Active Store -->
+    <section id="tab-active" class="mem-tab-panel">
+      <div class="mem-toolbar">
+        <input id="filter-search" type="search" placeholder="Search model (DT610, SQ69BX), keyword, ID, or @path…">
+        <select id="filter-kind" aria-label="Filter by kind">
+          <option value="all">All Active Types</option>
+          <option value="errata">Errata (Overrides)</option>
+          <option value="fact">Facts (Private Deltas)</option>
+          <option value="index">Navigation Indexes</option>
+          <option value="locked">Pinned / Locked Only</option>
+        </select>
+        <select id="filter-sort" aria-label="Sort order">
+          <option value="default">Default Priority</option>
+          <option value="hits">Most Hits</option>
+          <option value="size">Largest Size</option>
+          <option value="recent">Recently Updated</option>
+        </select>
+      </div>
+      <div id="active-list" class="mem-entry-list"></div>
+    </section>
+
+    <!-- TAB 2: Evolution & Optimizer Runs -->
+    <section id="tab-evolution" class="mem-tab-panel" hidden>
+      <div class="mem-section-card">
+        <div class="mem-section-head">
+          <div>
+            <h2>Autonomous Optimizer Runs (Initial Bootstrap &amp; Nightly 00:00 Consolidation)</h2>
+            <p>Dry-run previews never modify live memory until confirmed. Review per-cluster diffs and verifier guard results below.</p>
+          </div>
+          <div class="mem-btn-row">
+            <button id="opt-run-preview-btn" type="button" class="primary-button">Run Optimization Preview</button>
+            <button id="opt-cancel-btn" type="button" class="secondary-button" hidden>Cancel Running</button>
+          </div>
+        </div>
+        <div id="opt-active-report" class="mem-opt-report" hidden></div>
+        <div id="opt-runs-list" class="mem-runs-list"></div>
+      </div>
+
+      <div class="mem-grid-two">
+        <div class="mem-section-card">
+          <div class="mem-section-head">
+            <div>
+              <h2>Daytime &amp; Admin Mutation Timeline</h2>
+              <p>Chronological audit trail of live reconciliations, shortcut indexes, and admin edits with single-step Undo.</p>
+            </div>
+            <button id="refresh-ledger-btn" type="button" class="secondary-button">Refresh</button>
+          </div>
+          <div id="ledger-list" class="mem-ledger-list"></div>
+        </div>
+
+        <div class="mem-section-card">
+          <div class="mem-section-head">
+            <div>
+              <h2>Version Snapshots (Instant Rollback)</h2>
+              <p>Latest 30 full-store snapshots saved automatically before mutations and nightly runs.</p>
+            </div>
+          </div>
+          <div id="snapshots-list" class="mem-snapshots-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Candidates & Tombstones -->
+    <section id="tab-archive" class="mem-tab-panel" hidden>
+      <div class="mem-section-card">
+        <h2>Pending WeCom Candidates</h2>
+        <p class="mem-subcopy">Unverified oral claims from general WeCom chats stay quarantined here until approved into T1 active memory.</p>
+        <div id="candidates-list" class="mem-entry-list"></div>
+      </div>
+      <div class="mem-section-card">
+        <h2>Tombstone Archive (Soft-Deleted &amp; Merged History)</h2>
+        <p class="mem-subcopy">All pruned generic notes, merged items, and cold indexes are retained as tombstones and can be restored with one click.</p>
+        <div id="archived-list" class="mem-entry-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Policy & Guardrail Tuning -->
+    <section id="tab-policy" class="mem-tab-panel" hidden>
+      <form id="policy-form" class="mem-section-card mem-policy-form">
+        <h2>Autonomous Loop &amp; Anti-Collapse Guardrail Tuning</h2>
+        <p class="mem-subcopy">Changes persist immediately to <code>.data/memory/policy.json</code> without restarting the service.</p>
+
+        <div class="mem-form-grid">
+          <label class="mem-switch-row">
+            <span><strong>Enable Nightly Auto-Optimization</strong><small>Runs silently each night after initial bootstrap confirmation</small></span>
+            <input id="pol-nightly-enabled" type="checkbox">
+          </label>
+          <label>Nightly Run Time (Asia/Shanghai)
+            <input id="pol-nightly-time" type="time" value="00:00" required>
+          </label>
+          <label>Target AI Prompt Budget (Bytes)
+            <input id="pol-prompt-budget" type="number" min="4096" max="262144" step="1024" required>
+          </label>
+          <label>Navigation Index Budget (Bytes)
+            <input id="pol-index-budget" type="number" min="1024" max="65536" step="512" required>
+          </label>
+          <label>Cold-Index Eviction Threshold (Days with 0 hits)
+            <input id="pol-cold-days" type="number" min="1" max="365" required>
+          </label>
+          <label>Hot-Index Promotion Threshold (7-Day Hits, 0 = off)
+            <input id="pol-hot-promote" type="number" min="0" max="100" required>
+          </label>
+          <label>Cold-Fact Demotion Threshold (Days without hits)
+            <input id="pol-cold-fact-days" type="number" min="7" max="365" required>
+          </label>
+          <label>Total Archive Storage Cap (MiB)
+            <input id="pol-archive-cap-mb" type="number" min="10" max="10240" step="16" required>
+          </label>
+          <label>Nightly Blast-Radius Circuit Breaker Ratio (0.05 – 0.80)
+            <input id="pol-breaker-ratio" type="number" min="0.05" max="0.80" step="0.01" required>
+          </label>
+          <label class="mem-switch-row">
+            <span><strong>Daytime Fact Self-Healing (<code>reconcile_fact</code>)</strong><small>Update outdated facts when newer workspace docs or ONES records are read</small></span>
+            <input id="pol-day-reconcile" type="checkbox">
+          </label>
+          <label class="mem-switch-row">
+            <span><strong>Daytime Shortcut Indexing (<code>upsert_index</code>)</strong><small>Save shortcut pointers after multi-step knowledge searches</small></span>
+            <input id="pol-day-index" type="checkbox">
+          </label>
+          <label class="mem-switch-row">
+            <span><strong>Daytime Document Archiving (<code>archive_document</code>)</strong><small>Archive oversized reference tables under <code>_shared/memory-archives/</code></small></span>
+            <input id="pol-day-archive" type="checkbox">
+          </label>
+          <label>Daily Daytime Archive Quota (Files / Day)
+            <input id="pol-archive-quota" type="number" min="0" max="50" required>
+          </label>
+          <label>WeCom Oral Memory Write Policy
+            <select id="pol-wecom-mode">
+              <option value="candidate">Candidate Inbox (quarantine untrusted callers)</option>
+              <option value="admin_only">Admin &amp; Trusted Users Only</option>
+              <option value="direct">Direct Active Write (trust all callers)</option>
+            </select>
+          </label>
+          <label>Trusted WeCom Expert User IDs (comma separated)
+            <input id="pol-trusted-users" type="text" placeholder="e.g. patrick, fae_lead_01">
+          </label>
+        </div>
+
+        <label class="mem-full-field">Custom Optimizer Steering Instructions
+          <textarea id="pol-custom-prompt" rows="4" maxlength="8000" placeholder="Optional steering guidance for the nightly optimizer (e.g. always keep financial vs non-financial POS models separate)…"></textarea>
+        </label>
+
+        <div class="dialog-actions">
+          <button type="submit" class="primary-button">Save Policy &amp; Guardrails</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <!-- Create / Edit Entry Modal -->
+  <dialog id="entry-dialog" class="mem-dialog">
+    <form id="entry-form">
+      <div class="dialog-heading">
+        <div><span class="eyebrow">ENTERPRISE MEMORY ENTRY</span><h2 id="entry-dialog-title">New Memory Entry</h2></div>
+        <button id="entry-dialog-close" type="button" class="icon-close" aria-label="Close">×</button>
+      </div>
+      <input id="entry-id" type="hidden">
+      <div class="mem-dialog-grid">
+        <label>Type
+          <select id="entry-kind">
+            <option value="fact">Fact (Private Delta)</option>
+            <option value="errata">Errata (High-Priority Override)</option>
+            <option value="index">Navigation Index (Shortcut)</option>
+          </select>
+        </label>
+        <label>Domain
+          <select id="entry-domain">
+            <option value="product">product</option>
+            <option value="ums">ums</option>
+            <option value="ones">ones</option>
+            <option value="windows-tools">windows-tools</option>
+            <option value="global">global</option>
+          </select>
+        </label>
+        <label>Scope Models / Tags (comma separated)
+          <input id="entry-scope" type="text" placeholder="e.g. i5300, SQ65B, i5300L, SQ65F" required>
+        </label>
+        <label>Baseline Date (asOf)
+          <input id="entry-asof" type="date" required>
+        </label>
+      </div>
+      <label>Target / Evidence File Path (required for Index; relative to <code>.data/</code>)
+        <input id="entry-path" type="text" placeholder="urovo-product-expert/_shared/specs/...">
+      </label>
+      <label>Compact AI Content / Index Clue
+        <textarea id="entry-text" rows="5" maxlength="16000" placeholder="Enter concise UROVO-specific facts or index search clues…" required></textarea>
+      </label>
+      <label class="checkbox-label">
+        <input id="entry-locked" type="checkbox"> Pin / Lock (prevent automatic AI merging or modification)
+      </label>
+      <div class="dialog-actions">
+        <button id="entry-cancel" type="button" class="secondary-button">Cancel</button>
+        <button type="submit" class="primary-button">Save Entry</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Source Document / AI Prompt Preview Modal -->
+  <dialog id="preview-dialog" class="mem-dialog mem-preview-dialog">
+    <div class="dialog-heading">
+      <div><span class="eyebrow" id="preview-eyebrow">DOCUMENT PREVIEW</span><h2 id="preview-title">Preview</h2></div>
+      <button id="preview-close" type="button" class="icon-close" aria-label="Close">×</button>
+    </div>
+    <pre id="preview-content" class="mem-code-block"></pre>
+  </dialog>
+</body>
+</html>

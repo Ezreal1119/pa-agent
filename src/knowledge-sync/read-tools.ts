@@ -36,9 +36,33 @@ export function publishedSearchTools(cwd: string, options: { privateCorpus?: boo
     "--glob",
     "!**/.git/**",
     "--glob",
+    "!**/.env",
+    "--glob",
+    "!**/.env.*",
+    "--glob",
     "!**/newly_added/**",
     "--glob",
     "!**/knowledge-sync/**",
+    "--glob",
+    "!**/sessions/**",
+    "--glob",
+    "!**/web-auth/**",
+    "--glob",
+    "!**/wecom/**",
+    "--glob",
+    "!**/wecom-auth/**",
+    "--glob",
+    "!**/http-api/**",
+    "--glob",
+    "!**/mcp/**",
+    "--glob",
+    "!**/usage-ledger/**",
+    "--glob",
+    "!**/maintenance-backups/**",
+    "--glob",
+    "!**/memory-injection/**",
+    "--glob",
+    "!**/question-review/**",
     ...(options.privateCorpus ? ["--glob", "!**/.*", "--glob", "!**/.*/**"] : []),
     ...(options.exclude ?? []).flatMap(glob => ["--glob", "!" + glob]),
   ];
@@ -114,7 +138,23 @@ export function publishedSearchTools(cwd: string, options: { privateCorpus?: boo
     const visible = entries.filter(
       (e) =>
         !e.name.startsWith(".") &&
-        !["newly_added", "knowledge-sync"].includes(e.name) &&
+        ![
+          "newly_added",
+          "knowledge-sync",
+          "sessions",
+          "web-auth",
+          "wecom",
+          "wecom-auth",
+          "http-api",
+          "mcp",
+          "usage-ledger",
+          "maintenance-backups",
+          "memory-injection",
+          "question-review",
+          "firmware",
+          "agent",
+          "agents",
+        ].includes(e.name) &&
         !e.isSymbolicLink(),
     );
     return {

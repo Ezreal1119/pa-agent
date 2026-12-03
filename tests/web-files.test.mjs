@@ -62,7 +62,7 @@ test('enabled SDK file tools read and patch attachments, retain business injecti
  const f=await setup(t);const id=await f.create();const file=await f.upload(id,'sample.xlsx');let mode='read';let sawResult=false;
  f.setHandler((body,res)=>{
    const names=body.tools.map(t=>t.function.name);for(const name of ['pdf_read','docx_read','pptx_read','excel_read','excel_patch_template','image_read','memory','read','find','grep','ls'])assert.ok(names.includes(name));
-   const system=body.messages.filter(m=>m.role==='system'||m.role==='developer').map(m=>m.content).join('\n');assert.ok(JSON.stringify(body.messages).includes(file.path));assert.equal(system.split('## Extra agent memory\nSource:').length-1,1);
+   const system=body.messages.filter(m=>m.role==='system'||m.role==='developer').map(m=>m.content).join('\n');assert.ok(JSON.stringify(body.messages).includes(file.path));assert.equal(system.split('# Enterprise Memory (rev:').length-1,1);
    if(body.messages.at(-1).role==='tool'){const result=JSON.parse(body.messages.at(-1).content);assert.equal(result.ok,true);assert.ok(result.metrics.peakRssKiB>0);sawResult=true;return reply(res);}
    reply(res,mode==='read'?{name:'excel_read',args:{path:file.path,scope:'workbook'}}:{name:'excel_patch_template',args:{sourcePath:file.path,outputPath:'result.xlsx',operations:[{type:'setCell',sheet:'Data',range:'B2',value:77}]}});
  });

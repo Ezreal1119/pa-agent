@@ -537,17 +537,17 @@ test('missing or partial administrator configuration fails closed with setup ins
 
 test('the single memory tool routes all three actions through the SDK, inject once next run, restore, and leave skill memories untouched', async t => {
   const f=await fixture(t); const id=await createSession(f);
-  const {ExtraMemoryStore}=await import('../dist/agent/extra-memory.js');
-  const store=new ExtraMemoryStore(path.join(f.root,'.data'));
-  const empty=await store.snapshot();await store.change({action:'add',expected_revision:empty.revision,content:'EXTRA_ORIGINAL_SENTINEL'});
-  const originalSkills=await Promise.all(['ums-expert','urovo-product-expert'].map(name=>readFile(memoryFixturePath(path.join(f.root,'.data'),name),'utf8')));
+  const {MemoryStore}=await import('../dist/memory/index.js');
+  const store=new MemoryStore(path.join(f.root,'.data'));
+  await store.rememberFact({text:'EXTRA_ORIGINAL_SENTINEL',actor:'admin',trust:'T1'});
+  const originalUms=await readFile(memoryFixturePath(path.join(f.root,'.data'),'ums-expert'),'utf8');
   let action='add';let step=0;let entryId;let revision;let seenSystems=[];
   f.setHandler((_req,res,payload)=>{
     const system=payload.messages.filter(m=>m.role==='system'||m.role==='developer').map(m=>m.content).join('\n');seenSystems.push(system);
-    assert.equal(system.split('## Extra agent memory\nSource:').length-1,1);
+    assert.equal(system.split('# Enterprise Memory (rev:').length-1,1);
     assert.ok(system.includes('EXTRA_ORIGINAL_SENTINEL'));
     if(step++===0 && action!=='none') {
-      const expected_revision=system.match(/## Extra agent memory\nSource: [^\n]+\nRevision: ([a-f0-9]{64})/)[1];
+      const expected_revision=system.match(/# Enterprise Memory \(rev:([a-f0-9]{64})\)/)[1];
       replyChunks(res,[{id:`extra-${action}`,name:'memory',args:{action,expected_revision,...(action==='add'?{content:'EXTRA_NEW_SENTINEL'}:action==='edit'?{id:entryId,content:'EXTRA_EDITED_SENTINEL'}:{id:entryId})}}]);
     } else {
       if(action!=='none') {
@@ -559,35 +559,34 @@ test('the single memory tool routes all three actions through the SDK, inject on
   });
   async function run(next,text){action=next;step=0;seenSystems=[];const stream=events(await(await f.request(`/api/sessions/${id}/run`,'POST',{text})).text());const done=stream.find(e=>e.event==='done').data;assert.equal(done.failed,false);assert.equal(done.context.extraMemoryCopies,1);return done;}
   const added=await run('add','请记住这条测试信息');assert.equal(added.run.toolCallCount,1);assert.ok(seenSystems.every(s=>!s.includes('EXTRA_NEW_SENTINEL')));
-  const fileAfterAdd=(await store.snapshot()).text;assert.ok(fileAfterAdd.includes('unknown@email.com'));
   const edited=await run('edit','修改刚才新增的记忆');assert.equal(edited.run.toolCallCount,1);assert.ok(seenSystems.every(s=>s.includes('EXTRA_NEW_SENTINEL')&&!s.includes('EXTRA_EDITED_SENTINEL')));
   await f.restart();
   const removed=await run('delete','删除刚才的额外记忆');assert.equal(removed.run.toolCallCount,1);assert.ok(seenSystems.every(s=>s.includes('EXTRA_EDITED_SENTINEL')));
   await run('none','普通问答不修改记忆');assert.ok(seenSystems.every(s=>!s.includes('EXTRA_EDITED_SENTINEL')));
-  assert.equal((await store.snapshot()).revision,revision);
-  assert.deepEqual(await Promise.all(['ums-expert','urovo-product-expert'].map(name=>readFile(memoryFixturePath(path.join(f.root,'.data'),name),'utf8'))),originalSkills);
+  assert.equal((await store.loadState()).revision,revision);
+  assert.equal(await readFile(memoryFixturePath(path.join(f.root,'.data'),'ums-expert'),'utf8'),originalUms);
   const calls=await(await f.request(`/api/sessions/${id}/runs/${added.run.id}/tools`)).json();assert.equal(calls.calls[0].name,'memory');assert.equal(calls.calls[0].status,'completed');
 });
 
-test('memory tool path overrides and skill IDs cannot write skill memories', async t=>{
+test('memory tool path overrides and unknown IDs are rejected without writing arbitrary files', async t=>{
   const f=await fixture(t);const id=await createSession(f);let sent=false;
-  const {ExtraMemoryStore}=await import('../dist/agent/extra-memory.js');const store=new ExtraMemoryStore(path.join(f.root,'.data'));const revision=(await store.snapshot()).revision;
+  const {MemoryStore}=await import('../dist/memory/index.js');const store=new MemoryStore(path.join(f.root,'.data'));const revision=(await store.loadState()).revision;
   const protectedFile=memoryFixturePath(path.join(f.root,'.data'));const original=await readFile(protectedFile,'utf8');
   f.setHandler((_req,res)=>{
     if(!sent){sent=true;return replyChunks(res,[
       {id:'override-path',name:'memory',args:{action:'add',content:'must not reach a skill',expected_revision:revision,path:protectedFile}},
       {id:'skill-id',name:'memory',args:{action:'delete',id:'mem_skill_123',expected_revision:revision}},
     ]);}
-    replyChunks(res,null,'Restricted to extra memory');
+    replyChunks(res,null,'Restricted to managed memory');
   });
   const done=events(await(await f.request(`/api/sessions/${id}/run`,'POST',{text:'attempt forbidden memory targets'})).text()).find(e=>e.event==='done').data;
   const calls=await(await f.request(`/api/sessions/${id}/runs/${done.run.id}/tools`)).json();assert.ok(calls.calls.every(c=>c.status==='failed'));
-  assert.equal(await readFile(protectedFile,'utf8'),original);assert.equal((await store.snapshot()).text,'');
+  assert.equal(await readFile(protectedFile,'utf8'),original);assert.equal(await store.hasPersistedStore(),false);
 });
 
 test('single memory tool rejects obsolete tool names, unknown actions and missing or contradictory action arguments', async t=>{
   const f=await fixture(t);const id=await createSession(f);let sent=false;
-  const {ExtraMemoryStore}=await import('../dist/agent/extra-memory.js');const store=new ExtraMemoryStore(path.join(f.root,'.data'));const expected_revision=(await store.snapshot()).revision;
+  const {MemoryStore}=await import('../dist/memory/index.js');const store=new MemoryStore(path.join(f.root,'.data'));const expected_revision=(await store.loadState()).revision;
   f.setHandler((_req,res,payload)=>{
     assert.deepEqual(payload.tools.map(t=>t.function.name).sort(),['find','get_file_link_from_library','grep','ls','memory','read']);
     if(!sent){sent=true;return replyChunks(res,[
@@ -601,7 +600,7 @@ test('single memory tool rejects obsolete tool names, unknown actions and missin
   });
   const done=events(await(await f.request(`/api/sessions/${id}/run`,'POST',{text:'validate memory arguments'})).text()).find(e=>e.event==='done').data;
   const calls=await(await f.request(`/api/sessions/${id}/runs/${done.run.id}/tools`)).json();
-  assert.equal(calls.count,5);assert.ok(calls.calls.every(c=>c.status==='failed'));assert.equal((await store.snapshot()).text,'');
+  assert.equal(calls.count,5);assert.ok(calls.calls.every(c=>c.status==='failed'));assert.equal(await store.hasPersistedStore(),false);
 });
 
 test('global effort and individual file toggles reach actual new and restored SDK sessions and survive restart', async t=>{
@@ -679,7 +678,7 @@ test('master-free preferences preserve legacy effective states and enable a sing
 
 test('all Web pages and fixed scripts use English and settings contain only individual tool switches', async t=>{
  const f=await fixture(t,false);
- for(const route of ['/','/login','/wecom-contacts','/synchronize','/research','/app.js','/login.js','/contacts.js','/research.js']){
+ for(const route of ['/','/login','/memory','/wecom-contacts','/synchronize','/research','/app.js','/login.js','/memory.js','/contacts.js','/research.js']){
   const response=await f.request(route,'GET',undefined,route==='/login'?{Cookie:''}:{});assert.equal(response.status,200,route);const body=await response.text();assert.doesNotMatch(body,/\p{Script=Han}/u,route);
   if(route.endsWith('.js'))continue;assert.match(body,/<html lang="en-US">/);
   if(route==='/'){assert.ok(!body.includes('id="web-tools-enabled"'));assert.ok(!body.includes('id="file-tools-enabled"'));assert.match(body,/Enable web search/);assert.match(body,/Enable page fetching/);}

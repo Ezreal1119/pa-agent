@@ -394,129 +394,44 @@ test('HTTP API cancellation propagates to ONES and preserves stable terminal usa
  assert.deepEqual((await f.apiResult(submitted.task_id)).usage,result.usage);
 });
 
-test('memory recall is available in all four existing chat entry points and billed once', async t => {
- const f = await fixture(t, {}, {ones:{enabled:false}, memoryRecall:{enabled:true}});
+test('unified Enterprise Memory is injected across all four chat entry points while MCP and HTTP API stay read-only', async t => {
+ const f = await fixture(t, {}, {ones:{enabled:false}});
  await writeMemory(f.dataDir);
- f.setModel(recallFixtureReply);
+ f.setModel((body,res)=>streamReply(res,{text:'已根据精简企业记忆核对。'}));
  const question="SQ29M R01 支持什么协议？";
+ const start = f.requests.length;
+
  const created = await (await f.admin('/api/sessions','POST',{})).json();
  const web = parseSse(await (await f.admin(`/api/sessions/${created.id}/run`,'POST',{text:question})).text()).find(frame=>frame.event==='done').data;
- assert.equal(web.run.agentUsage.memory.requests,1);
- assert.equal(web.run.usage.requests,3);
+ assert.equal(web.failed,false);
+ assert.equal(web.run.usage.requests,1);
+
  const api = f.api(), {id} = await api.json('/sessions','POST',{});
  const wecom = await api.run(id,question,[],()=>{});
- assert.equal(wecom.run.memoryTasks[0].status,'matched');
+ assert.equal(wecom.failed,false);
+
  const req = await fetch(f.base+'/api/v1/ask',{method:'POST',headers:{Authorization:`Bearer ${f.key}`,'Content-Type':'application/json'},body:JSON.stringify({question})});
  const task = await f.apiResult((await req.json()).task_id);
- assert.equal(task.memory_tasks[0].status,'matched');
- assert.equal(task.usage.model_requests,3);
- f.setModel((body,res)=>{
-  if(memoryRequest(body)||!currentTools(body).length)return recallFixtureReply(body,res);
-  assert.deepEqual(body.tools.find(t=>t.function.name==='memory').function.parameters.properties.action,{const:'get',type:'string'});
-  if(currentTools(body).length===1)return streamReply(res,{tool:{name:'memory',args:{action:'get',id:'mem_extra',source:'extra'}}});
-  assert.match(currentTools(body).at(-1).content,/仅客户测试版/);
-  return streamReply(res,{text:'已核对完整的客户测试版记忆。'});
- });
+ assert.equal(task.status,'completed');
+ assert.equal(task.usage.model_requests,1);
+
  const c=await f.mcpClient();
  const asked=(await c.callTool({name:'ask_product_expert',arguments:{question}})).structuredContent;
  let result;
  await until(async()=>{result=(await c.callTool({name:'get_task_result',arguments:{task_id:asked.task_id}})).structuredContent;return result.status==='completed';});
- assert.equal(result.agent_usage.memory.requests,1);
- assert.equal(result.agent_usage.main.requests,3);
- const settings = (await (await f.admin('/api/agent-settings')).json()).settings;
- assert.equal(settings.memoryRecall.enabled,true);
- const disabled = await f.admin('/api/agent-settings','PUT',{...settings,memoryRecall:{enabled:false}});
- assert.equal(disabled.status,200);
- await f.restart();
- assert.equal((await (await f.admin('/api/agent-settings')).json()).settings.memoryRecall.enabled,false);
- const start = f.requests.length;
- f.setModel((body,res)=>streamReply(res,{text:'已根据完整记忆核对。'}));
- const resumed = await f.mcpClient();
- const mcpFollowup = (await resumed.callTool({name:'ask_product_expert',arguments:{question:'MCP follow-up',conversation_id:result.conversation_id}})).structuredContent;
- await until(async()=>{result=(await resumed.callTool({name:'get_task_result',arguments:{task_id:mcpFollowup.task_id}})).structuredContent;return result.status==='completed';});
  assert.equal(result.usage.model_requests,1);
- const httpFollowup = await fetch(f.base+'/api/v1/ask',{method:'POST',headers:{Authorization:`Bearer ${f.key}`,'Content-Type':'application/json'},body:JSON.stringify({question:'HTTP follow-up',conversation_id:task.conversation_id})});
- const finished = await f.apiResult((await httpFollowup.json()).task_id);
- assert.equal(finished.status,'completed');
- assert.equal(finished.usage.model_requests,1);
- const wecomFollowup = await f.api().run(id,'WeCom follow-up',[],()=>{});
- assert.equal(wecomFollowup.failed,false);
- assert.equal(wecomFollowup.run.usage.requests,1);
- const followups = f.requests.slice(start);
- assert.equal(followups.length,3);
- for (const body of followups) {
+
+ const captured = f.requests.slice(start);
+ assert.equal(captured.length,4);
+ for (const body of captured) {
+  assert.match(system(body),/# Enterprise Memory \(rev:/);
   assert.match(system(body),/仅支持 M7 协议/);
   assert.match(system(body),/仅客户测试版/);
   assert.ok(!JSON.stringify(body).includes('recall_memory'));
  }
- assert.ok(followups.slice(0,2).every(body=>!body.tools.some(t=>t.function.name==='memory')));
- assert.ok(followups[2].tools.some(t=>t.function.name==='memory'));
-});
-
-test('the Settings switch defaults off and restores the original full-memory prompt in a live Web conversation', async t => {
- const f = await fixture(t, {}, {ones:{enabled:false},memoryRecall:{enabled:false}});
- await writeMemory(f.dataDir);
- const settings = (await (await f.admin('/api/agent-settings')).json()).settings;
- assert.deepEqual(settings.memoryRecall,{enabled:false});
- const preview = async () => {
-  const response = await f.admin('/api/prompt/preview','POST',{mode:'standard',instructions:[]});
-  assert.equal(response.status,200);
-  return response.json();
- };
- const {id} = await (await f.admin('/api/sessions','POST',{})).json();
- const run = async text => {
-  const response = await f.admin(`/api/sessions/${id}/run`,'POST',{text});
-  assert.equal(response.status,200);
-  const done = parseSse(await response.text()).find(frame=>frame.event==='done')?.data;
-  assert.equal(done?.failed,false);
-  return done.run;
- };
- f.setModel((body,res)=>{
-  if (memoryRequest(body)) return recallFixtureReply(body,res);
-  if (!body.tools.some(t=>t.function.name==='recall_memory')) return streamReply(res,{text:'已查看完整记忆。'});
-  if (currentTools(body).length===1) return streamReply(res,{tool:{name:'memory',args:{action:'get',id:'mem_extra',source:'extra'}}});
-  return recallFixtureReply(body,res);
- });
- const initialPreview = await preview();
- assert.match(initialPreview.system,/the full extra memory is injected each run/);
- const legacyTool = initialPreview.tools.find(t=>t.name==='memory');
- assert.match(legacyTool.description,/No list\/get/);
- assert.ok(legacyTool.parameters.required.includes('expected_revision'));
- const initial = await run('全文模式的第一轮');
- assert.equal(initial.usage.requests,1);
- const initialRequest = f.requests.at(-1);
- assert.match(system(initialRequest),/仅支持 M7 协议/);
- assert.match(system(initialRequest),/仅客户测试版/);
- assert.ok(!initialRequest.tools.some(t=>t.function.name==='recall_memory'));
- await fs.writeFile(memoryFixturePath(f.dataDir),'Legacy prose memory.');
- const invalid = await f.admin('/api/agent-settings','PUT',{...settings,memoryRecall:{enabled:true}});
- assert.equal(invalid.status,400);
- assert.equal((await (await f.admin('/api/agent-settings')).json()).settings.memoryRecall.enabled,false);
- await writeMemory(f.dataDir);
- const enabled = await f.admin('/api/agent-settings','PUT',{...settings,memoryRecall:{enabled:true}});
- assert.equal(enabled.status,200);
- const {memoryRecall: _memoryRecall,...legacySettings} = settings;
- const legacySave = await f.admin('/api/agent-settings','PUT',legacySettings);
- assert.equal(legacySave.status,200);
- assert.equal((await legacySave.json()).settings.memoryRecall.enabled,true);
- const enabledPreview = await preview();
- assert.ok(enabledPreview.tools.some(t=>t.name==='recall_memory'));
- assert.doesNotMatch(enabledPreview.system,/仅支持 M7 协议|仅客户测试版|the full extra memory is injected each run/);
- const recalled = await run('查一下测试版的限制');
- assert.equal(recalled.agentUsage.memory.requests,1);
- assert.match(currentTools(f.requests.at(-1)).at(-1).content,/仅客户测试版/);
- const disabled = await f.admin('/api/agent-settings','PUT',settings);
- assert.equal(disabled.status,200);
- const restoredPreview = await preview();
- assert.equal(restoredPreview.system,initialPreview.system);
- assert.deepEqual(restoredPreview.tools,initialPreview.tools);
- assert.equal((await run('切回全文模式')).usage.requests,1);
- const restoredRequest = f.requests.at(-1);
- assert.equal(system(restoredRequest),system(initialRequest));
- assert.deepEqual(restoredRequest.tools,initialRequest.tools);
- assert.ok(JSON.stringify(restoredRequest).includes('查一下测试版的限制'));
- assert.ok(!JSON.stringify(restoredRequest).includes('recall_memory'));
- assert.ok(!restoredRequest.messages.some(m=>m.role==='tool'));
- const history = await (await f.admin(`/api/sessions/${id}/runs/${recalled.id}/tools`)).json();
- assert.ok(history.calls.some(c=>c.name==='recall_memory'));
+ // Web and WeCom expose `memory` tool; HTTP API and MCP are strictly read-only without `memory` tool
+ assert.ok(captured[0].tools.some(t=>t.function.name==='memory'));
+ assert.ok(captured[1].tools.some(t=>t.function.name==='memory'));
+ assert.ok(!captured[2].tools.some(t=>t.function.name==='memory'));
+ assert.ok(!captured[3].tools.some(t=>t.function.name==='memory'));
 });

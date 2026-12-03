@@ -1,4 +1,5 @@
 import { verifyRetirement } from "./wecom-sources.js";
+import { MemoryStore } from "../memory/store.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -105,6 +106,9 @@ export class Publisher {
     } finally {
       release();
     }
+    void new MemoryStore(path.dirname(this.root))
+      .markDirtyForPaths(plan.changes.map(c => `urovo-product-expert/${c.path}`))
+      .catch(() => {});
   }
   private async apply(changes: Change[], after: boolean) {
     for (const change of changes) {

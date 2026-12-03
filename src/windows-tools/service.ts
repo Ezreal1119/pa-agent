@@ -11,6 +11,7 @@ import { readyWindowsWorkspace } from "./config.js";
 import { WINDOWS_ANSWER_CHARS, type WindowsToolsResult } from "./tool.js";
 import { windowsReadTools } from "./read-tools.js";
 import type { WindowsAttachment } from "./attachments.js";
+import { MemoryStore, compileSubAgentMemoryContext } from "../memory/index.js";
 
 export class WindowsToolsService {
   private readonly tasks: SubAgentTasks;
@@ -49,10 +50,15 @@ export class WindowsToolsService {
         installToolBudget(session, {
           lastRequest: () => result.usage.requests >= settings.maxModelRequests - 1,
         });
+        const memoryHint = await new MemoryStore(this.config.dataDir)
+          .loadState()
+          .then(state => compileSubAgentMemoryContext(state, "windows-tools", `${question}\n${JSON.stringify(input)}`))
+          .catch(() => "");
         await runChildModel({
           session, task, source: "windows-tools", dataDir: this.config.dataDir, model: this.config.model,
           effort, maxRequests: settings.maxModelRequests, prompt: JSON.stringify({
             question, delegation: input,
+            ...(memoryHint ? { enterpriseMemory: memoryHint } : {}),
             ...(attachments.length ? {attachments: attachments.map(({path, name, bytes}) => ({path, name, bytes}))} : {}),
           }),
         });

@@ -94,13 +94,15 @@ import { SyncError, knowledgeLock } from "../knowledge-sync/core.js";
 import { MemoryAttachments } from "../memory-injection/attachments.js";
 import { MemoryInjectionService } from "../memory-injection/service.js";
 import { createMemoryPlanner, type MemoryPlanner } from "../memory-injection/planner.js";
+import { MemoryStore, MemoryOptimizerService, createDefaultOptimizerCaller, type OptimizerModelCaller } from "../memory/index.js";
+import { handleMemoryRoute } from "../memory/routes.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const MONTH = 30 * 86400000;
 class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }
 type ModelSettings = { apiKey: string; baseUrl: string; modelId: string; contextWindow: number; maxTokens: number };
-type RecordState = { userRoleStyle?: string; channel?: "mcp" | "http-api"; id: string; persistedFile?: string; session?: AgentSession; running: boolean; title: string; updated: string; context?: unknown; opening?: Promise<AgentSession>; cancelled?: boolean; activeRunId?: string; activeRunText?: string; mutating?: boolean; cancelQueued?: () => void };
-export interface WebOptions extends Pick<AgentConfigOptions, "windowsTools"> { memoryRecall?: AgentConfigOptions["memoryRecall"]; ones?: AgentConfigOptions["ones"]; compaction?: AgentConfigOptions["compaction"]; httpApi?: HttpApiOptions; knowledgeExport?: { tokens?: ExportToken[] }; firmware?: { client?: FirmwareClient; extractor?: FirmwareExtractor; pollMs?: number; publicBase?: string }; research?: { engine?: () => ResearchEngine; settings?: ResearchConfig }; wecomImport?: { reader: WecomReader; disk?: (bytes: number) => Promise<void> }; autoSyncSchedule?: Pick<SftpScheduleClient, "status" | "save">; wecomSchedule?: Pick<SftpScheduleClient, "status" | "save">; librarySchedule?: Pick<SftpScheduleClient, "status" | "save">; sftpSchedule?: Pick<SftpScheduleClient, "status" | "save">; memoryInjection?: { planner: () => MemoryPlanner }; sync?: { planner?: () => Planner; converter?: () => Converter; timeoutMs?: number }; cwd?: string; dataDir?: string; resourcesDir?: string; model?: Partial<ModelSettings>; admin?: { account: string; password: string }; fileTools?: FileToolOptions; webTools?: WebToolOptions; mcp?: McpOptions; bridgeToken?: string; publicUrl?: string; maxConcurrentRuns?: number; runQueueLimit?: number; }
+type RecordState = { userRoleStyle?: string; wecomUserId?: string; channel?: "mcp" | "http-api"; id: string; persistedFile?: string; session?: AgentSession; running: boolean; title: string; updated: string; context?: unknown; opening?: Promise<AgentSession>; cancelled?: boolean; activeRunId?: string; activeRunText?: string; mutating?: boolean; cancelQueued?: () => void };
+export interface WebOptions extends Pick<AgentConfigOptions, "windowsTools"> { memoryOptimizer?: { callModel?: OptimizerModelCaller; now?: () => number }; memoryRecall?: AgentConfigOptions["memoryRecall"]; ones?: AgentConfigOptions["ones"]; compaction?: AgentConfigOptions["compaction"]; httpApi?: HttpApiOptions; knowledgeExport?: { tokens?: ExportToken[] }; firmware?: { client?: FirmwareClient; extractor?: FirmwareExtractor; pollMs?: number; publicBase?: string }; research?: { engine?: () => ResearchEngine; settings?: ResearchConfig }; wecomImport?: { reader: WecomReader; disk?: (bytes: number) => Promise<void> }; autoSyncSchedule?: Pick<SftpScheduleClient, "status" | "save">; wecomSchedule?: Pick<SftpScheduleClient, "status" | "save">; librarySchedule?: Pick<SftpScheduleClient, "status" | "save">; sftpSchedule?: Pick<SftpScheduleClient, "status" | "save">; memoryInjection?: { planner: () => MemoryPlanner }; sync?: { planner?: () => Planner; converter?: () => Converter; timeoutMs?: number }; cwd?: string; dataDir?: string; resourcesDir?: string; model?: Partial<ModelSettings>; admin?: { account: string; password: string }; fileTools?: FileToolOptions; webTools?: WebToolOptions; mcp?: McpOptions; bridgeToken?: string; publicUrl?: string; maxConcurrentRuns?: number; runQueueLimit?: number; }
 
 export async function createWebServer(options: WebOptions = {}) {
   const cwd = path.resolve(options.cwd ?? process.cwd());
@@ -251,6 +253,13 @@ export async function createWebServer(options: WebOptions = {}) {
   const memoryInjection = new MemoryInjectionService({dataDir, attachments: new MemoryAttachments(dataDir, () => fileConfig), modelId: () => settings.modelId, redact,
     planner: options.memoryInjection?.planner ?? (() => createMemoryPlanner({model: {...settings}, effort: agentSettings.effort, workDir: path.join(dataDir, "memory-injection", "agent"), dataDir, acquire: signal => runGate.acquire(signal)}))});
   await memoryInjection.init();
+  const memoryOptimizer = new MemoryOptimizerService({
+    dataDir,
+    callModel: options.memoryOptimizer?.callModel ?? createDefaultOptimizerCaller(dataDir, () => ({ ...settings })),
+    acquireSlot: signal => runGate.acquire(signal),
+    now: options.memoryOptimizer?.now,
+  });
+  await memoryOptimizer.init();
   const research = new ResearchService({dataDir, resourcesDir, settings: options.research?.settings ?? researchConfig(syncEnv), redact,
     engine: options.research?.engine ?? (() => {
       const model = {...settings}; const web = {apiKey: webConfig.apiKey};
@@ -407,7 +416,14 @@ export async function createWebServer(options: WebOptions = {}) {
         const manager = saved ? SessionManager.open(saved.path, sessionsDir, cwd) : SessionManager.create(cwd, sessionsDir, { id: item.id });
         await recoverOnesReceipts(dataDir, cwd, manager);
         const textOnly = Boolean(item.channel) || mcpStore.hasSession(item.id) || httpApiStore.hasSession(item.id) || manager.getEntries().some(entry => entry.type === "custom" && entry.customType === RUN_METRICS_TYPE && Boolean((entry.data as Partial<RunMetric>)?.mcpTaskId));
-        const session = await engine.createSession(manager, { textOnly, userRoleStyle: () => item.userRoleStyle });
+        const session = await engine.createSession(manager, {
+          textOnly,
+          userRoleStyle: () => item.userRoleStyle,
+          callerContext: () => ({
+            channel: textOnly ? (item.channel ?? "mcp") : bridge.owns(item.id) ? "wecom" : "web",
+            ...(item.wecomUserId ? { wecomUserId: item.wecomUserId } : {}),
+          }),
+        });
         // Replay persisted snapshots after a restart; cursors make this idempotent.
         await wecomContacts.recoverSession(item.id, getRunMetrics(session));
         return item.session = session;
@@ -604,12 +620,16 @@ export async function createWebServer(options: WebOptions = {}) {
       }
       const publicAsset = ["/login", "/login.js", "/style.css", "/favicon.png", "/favicon.ico"].includes(url.pathname) && (method === "GET" || method === "HEAD");
       if (!authenticated && !publicAsset) {
-        if (["/", "/wecom-contacts", "/mcp-usage", "/synchronize", "/research", "/sub-agents"].includes(url.pathname) && (method === "GET" || method === "HEAD")) { res.writeHead(302, { Location: "/login" }); res.end(); return; }
+        if (["/", "/memory", "/wecom-contacts", "/mcp-usage", "/synchronize", "/research", "/sub-agents"].includes(url.pathname) && (method === "GET" || method === "HEAD")) { res.writeHead(302, { Location: "/login" }); res.end(); return; }
         throw new HttpError(401, "Please sign in first.");
       }
       if (url.pathname === "/login" && authenticated) { res.writeHead(302, { Location: "/" }); res.end(); return; }
       if (method === "POST" && url.pathname === "/api/auth/logout") {
         await auth.signOut(req, res, secureCookies); return json(res, 200, { ok: true });
+      }
+      if (url.pathname.startsWith("/api/memory/")) {
+        if (machine) throw new HttpError(403, "Memory Observatory requires administrator login.");
+        return await handleMemoryRoute(req, res, url, memoryOptimizer, readBody);
       }
       if (url.pathname.startsWith("/api/question-review/")) {
         if (machine) throw new HttpError(403, "Question review requires administrator login.");
@@ -834,7 +854,7 @@ export async function createWebServer(options: WebOptions = {}) {
         throw new HttpError(404, "Sync operation not found.");
       }
       if (method === "GET" && url.pathname === "/api/status") {
-        const extraMemory = await new ExtraMemoryStore(dataDir).snapshot().then(value => ({ ready: true, bytes: Buffer.byteLength(value.text) })).catch(() => ({ ready: false, bytes: 0 }));
+        const extraMemory = await new MemoryStore(dataDir).renderPromptContext().then(value => ({ ready: true, bytes: value.bytes })).catch(() => ({ ready: false, bytes: 0 }));
         return json(res, 200, { token: csrf, configured: configured(), model: { modelId: settings.modelId, baseUrl: settings.baseUrl, hasKey: Boolean(settings.apiKey), contextWindow: settings.contextWindow, maxTokens: settings.maxTokens }, skills: await resources(), ordinarySkills: await ordinarySkills(), extraMemory, historyRounds: 5, compaction: compactionConfig, retentionDays: 30, reasoning: { supported: isDeepSeekModel(settings), default: agentSettings.effort, modes: REASONING_MODES }, fileTools: { enabled: fileConfig.enabled, tools: fileConfig.enabled ? fileConfig.tools : [], maxFileBytes: fileConfig.maxFileBytes, acceptedExtensions: [...FILE_EXTENSIONS], visionConfigured: Boolean(fileConfig.vision.baseUrl && fileConfig.vision.apiKey && fileConfig.vision.model), queue: queueState() } });
       }
       const contactMatch = url.pathname.match(/^\/api\/wecom-contacts(?:\/([a-f0-9]{64}))?$/);
@@ -936,7 +956,13 @@ export async function createWebServer(options: WebOptions = {}) {
         openingSessions++;
         try {
           let item: RecordState;
-          const session = await (await getRuntime()).createSession(undefined, { userRoleStyle: () => item?.userRoleStyle });
+          const session = await (await getRuntime()).createSession(undefined, {
+            userRoleStyle: () => item?.userRoleStyle,
+            callerContext: () => ({
+              channel: machine || (item && bridge.owns(item.id)) ? "wecom" : "web",
+              ...(item?.wecomUserId ? { wecomUserId: item.wecomUserId } : {}),
+            }),
+          });
           item = { id: session.sessionId, session, running: false, title: "New conversation", updated: new Date().toISOString() };
           records.set(item.id, item);
           if (machine) await bridge.register(item.id);
@@ -1086,10 +1112,11 @@ export async function createWebServer(options: WebOptions = {}) {
             res.off("close", cancelWaiting);
             item.cancelQueued = undefined;
             item.userRoleStyle = machine && sender ? await wecomRoles.get(senderScope(sender)) : undefined;
+            item.wecomUserId = machine && sender ? sender.userId : undefined;
             const acceptedAt = performance.now();
             const acceptedAtIso = new Date().toISOString();
             session = await getSession(item);
-            if (!recallConfig().enabled) await loadRunKnowledge(dataDir);
+            await loadRunKnowledge(dataDir);
             if (res.destroyed) throw new HttpError(499, "The page connection was closed.");
             if (item.cancelled) throw new HttpError(409, "This run was stopped.");
             if (item.title === "New conversation" && !session.sessionName) item.title = text.slice(0, 36);
@@ -1134,7 +1161,7 @@ export async function createWebServer(options: WebOptions = {}) {
               const request = finalPayload as { thinking?: { type: string }; reasoning_effort?: string; messages?: { role: string; content: unknown }[] };
               const messages = request.messages ?? [];
               const system = messages.filter(m => m.role === "system" || m.role === "developer").map(m => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n");
-              const context = { effort: request.reasoning_effort ?? null, thinking: request.thinking?.type ?? null, requests: ++calls, userRounds: compactionConfig.enabled ? contextRounds(session) : messages.filter(m => m.role === "user").length, payloadBytes: Buffer.byteLength(JSON.stringify(finalPayload)), extraMemoryCopies: system.split(`${EXTRA_MEMORY_SECTION}\nSource:`).length - 1, skills: DEFAULT_SKILLS.map(name => ({ name, skillCopies: system.split(`## Skill: ${name}\nRoot:`).length - 1, memoryCopies: system.split(`## Business memory: ${name}\nSource:`).length - 1 })) };
+              const context = { effort: request.reasoning_effort ?? null, thinking: request.thinking?.type ?? null, requests: ++calls, userRounds: compactionConfig.enabled ? contextRounds(session) : messages.filter(m => m.role === "user").length, payloadBytes: Buffer.byteLength(JSON.stringify(finalPayload)), extraMemoryCopies: system.split("# Enterprise Memory (rev:").length - 1, skills: DEFAULT_SKILLS.map(name => ({ name, skillCopies: system.split(`## Skill: ${name}\nRoot:`).length - 1, memoryCopies: system.split(`## Business memory: ${name}\n`).length - 1 })) };
               item.context = context;
               send("context", context);
               return finalPayload;
@@ -1236,10 +1263,13 @@ export async function createWebServer(options: WebOptions = {}) {
               }
             }
             return;
-          } finally { clearInterval(maintenanceHeartbeat); res.off("close", cancelWaiting); item.cancelQueued = undefined; delete item.userRoleStyle; releaseRun?.(); item.running = false; item.updated = new Date().toISOString(); }
+          } finally { clearInterval(maintenanceHeartbeat); res.off("close", cancelWaiting); item.cancelQueued = undefined; delete item.userRoleStyle; delete item.wecomUserId; releaseRun?.(); item.running = false; item.updated = new Date().toISOString(); }
         }
       }
       const assets: Record<string, [string, string]> = {
+        "/memory": [path.join(resourcesDir, "web/memory.html"), "text/html; charset=utf-8"],
+        "/memory.js": [path.join(resourcesDir, "web/memory.js"), "text/javascript; charset=utf-8"],
+        "/memory.css": [path.join(resourcesDir, "web/memory.css"), "text/css; charset=utf-8"],
         "/research": [path.join(resourcesDir, "web/research.html"), "text/html; charset=utf-8"],
         "/research.js": [path.join(resourcesDir, "web/research.js"), "text/javascript; charset=utf-8"],
         "/research.css": [path.join(resourcesDir, "web/research.css"), "text/css; charset=utf-8"],
@@ -1298,6 +1328,7 @@ export async function createWebServer(options: WebOptions = {}) {
     const sftpClosing = sftpSync.close();
     const syncClosing = synchronize.close();
     const memoryClosing = memoryInjection.close();
+    const optimizerClosing = memoryOptimizer.close();
     await Promise.all([mcp?.close(), httpApiService?.close()]);
     await Promise.allSettled([...records.values()].filter(r => r.running).map(r => { r.cancelQueued?.(); return r.session?.abort(); }));
     await wecomClosing;
@@ -1306,6 +1337,7 @@ export async function createWebServer(options: WebOptions = {}) {
     await syncClosing;
     await autoSync.wait();
     await memoryClosing;
+    await optimizerClosing;
     await syncNotifications.refresh().catch(() => {}); await syncNotifications.close();
     await syncGroupNotifications.refresh().catch(() => {}); await syncGroupNotifications.close();
     for (const r of records.values()) r.session?.dispose();

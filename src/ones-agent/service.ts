@@ -1,6 +1,7 @@
 import { SubAgentTasks, validParentId, type TaskContext } from "../sub-agents/tasks.js";
 import { runChildModel } from "../sub-agents/model.js";
 import { recoverOnesTasks, ONES_USAGE, type ParentBinding, type TaskRecord } from "./store.js";
+import { MemoryStore, compileSubAgentMemoryContext } from "../memory/index.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager, type AgentSession, type ModelRuntime, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -129,7 +130,17 @@ export class OnesAgentService {
         finishTool: ONES_FINISH_TOOL.name,
         lastRequest: () => result.usage.requests >= this.config.maxModelRequests - 1,
       });
-      const prompt = JSON.stringify({originalQuestion, delegation, now: new Date().toISOString(), timezone: "Asia/Shanghai"});
+      const memoryHint = await new MemoryStore(this.agent.dataDir)
+        .loadState()
+        .then(state => compileSubAgentMemoryContext(state, "ones", `${originalQuestion}\n${JSON.stringify(delegation)}`))
+        .catch(() => "");
+      const prompt = JSON.stringify({
+        originalQuestion,
+        delegation,
+        ...(memoryHint ? { enterpriseMemory: memoryHint } : {}),
+        now: new Date().toISOString(),
+        timezone: "Asia/Shanghai",
+      });
       compactor.assertCapacity(prompt);
       await runChildModel({
         session, task, source: "ones-agent", scopeKind: "ones", dataDir: this.agent.dataDir, model: this.agent.model, effort,
