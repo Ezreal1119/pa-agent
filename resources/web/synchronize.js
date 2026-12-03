@@ -51,9 +51,9 @@ const statusLabel = (value) =>
   (value.charAt(0).toUpperCase() + value.slice(1)).replaceAll("_", " ");
 const statusHint = (status, kind) =>
   ({
-    unchanged: "The existing knowledge was retained as instructed. No source, product coverage or index was changed.",
+    unchanged: "The comparison is complete. The current knowledge remains in use.",
     needs_review:
-      "The agent needs a business decision from you, such as product identity, version order or a new product. Answer below, then Re-Sync.",
+      "Review the question below and submit your answer to Re-Sync.",
     failed:
       "Nothing was published. Automatic checks or processing failed; Re-Sync retries, with optional guidance.",
     stopped: "Nothing was published. Re-Sync to continue.",
@@ -592,7 +592,9 @@ async function renderJob(job) {
       content.append(el("p", `${item.visualResolutions.length} visual region(s) have administrator decisions. Review the source diff for recorded omissions and supplements.`, "sync-request"));
     const automaticCount = item.automaticOmissionCount ?? item.automaticOmissions?.length ?? 0;
     if (automaticCount)
-      content.append(el("p", `${automaticCount} minor visual omission(s) accepted automatically. Details are recorded in conversion coverage and the source; no action is needed for these omissions.`, "sync-subtle"));
+      content.append(el("p", `${automaticCount} visual limitation(s) recorded automatically. See conversion coverage and the source for details.`, "sync-subtle"));
+    if (item.verifiedAt && ["unchanged", "duplicate"].includes(item.status))
+      content.append(el("p", `Last checked · ${dateLabel(item.verifiedAt)}`, "sync-subtle"));
     if (item.feedback)
       content.append(
         el("p", `Your instructions: ${item.feedback}`, "sync-request"),
@@ -686,14 +688,14 @@ async function renderJob(job) {
       content.append(confirm);
     }
     if (
-      [
+      ([
         "needs_review",
         "failed",
         "stopped",
         "interrupted",
         "awaiting_confirmation",
         "duplicate",
-      ].includes(item.status) && !item.visualReview
+      ].includes(item.status) || item.status === "unchanged" && item.plan?.decision.noChangeEvidence?.basis === "retain_current") && !item.visualReview
     ) {
       const feedback = el("div", undefined, "sync-feedback"),
         label = el(

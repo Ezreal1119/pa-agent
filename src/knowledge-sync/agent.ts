@@ -55,6 +55,7 @@ export type AgentInput = {
   update: () => Promise<void>;
   association?: SourceMatch;
   wecom?: WecomContext;
+  visualGaps?: { region: string; issues: string[] }[];
   validate?: (decision: Decision) => Promise<void>;
 };
 export type AgentResult = { decision: Decision; staged: Map<string, string> };
@@ -207,7 +208,7 @@ export function createPlanner(options: {
           stopped: Boolean(failure),
           instruction: failure
             ? "Validation failed repeatedly. This attempt is stopped; nothing was published."
-            : "The backend rejected this plan. Fix every listed problem with the candidate tools and call finish_sync again. Choose action=review only when a real business decision (product identity, version order, new product, conflicting facts) is required.",
+            : "The backend rejected this plan. Repair the listed problems before resubmitting. For a known product and an undecidable version conflict, keep the current source and record the discrepancy. Ask only when the product identity cannot be established.",
         };
       }
       const tool = (
@@ -551,10 +552,16 @@ export function createPlanner(options: {
             oldPaths: Type.Array(Type.String()),
             newPath: Type.Optional(Type.String()),
             existingSource: Type.Optional(Type.String()),
-            noChangeEvidence: Type.Optional(Type.Object({
-              existingHash: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-              administratorInstruction: Type.String({ minLength: 1, maxLength: 16000 }),
-            })),
+            noChangeEvidence: Type.Optional(Type.Union([
+              Type.Object({ existingHash: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+                basis: Type.Union([Type.Literal("identical"), Type.Literal("retain_current")]) }),
+              Type.Object({ existingHash: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+                administratorInstruction: Type.String({ minLength: 1, maxLength: 16000 }) }),
+            ])),
+            newProductEvidence: Type.Optional(Type.Array(Type.Object({
+              product: Type.String({ minLength: 1, maxLength: 200 }),
+              quote: Type.String({ minLength: 1, maxLength: 2000 }),
+            }))),
             versionEvidence: Type.String(),
             authorizedException: Type.Boolean(),
             reviewedPaths: Type.Array(Type.String()),
@@ -584,7 +591,7 @@ export function createPlanner(options: {
                 const required = new Set<string>([
                   ...a.oldPaths,
                   ...a.reviewedPaths,
-                  ...staged.keys(),
+                  ...(a.action === "no_change" ? [] : staged.keys()),
                   ...(a.action === "no_change" && a.existingSource ? [a.existingSource] : []),
                   ...(input.association ? [input.association.path,...a.products.map((p:string)=>resolveHub(input.base,p))] : []),
                 ]);
@@ -628,7 +635,7 @@ export function createPlanner(options: {
               await input.validate?.(a as Decision);
               buildPlan(
                 input.base,
-                staged,
+                a.action === "no_change" ? new Map() : staged,
                 a as Decision,
                 input.markdown,
                 input.feedback,
@@ -643,6 +650,7 @@ export function createPlanner(options: {
               }
               return rejectPlan(error);
             }
+            if (a.action === "no_change") staged.clear();
             decision = a as Decision;
             return { submitted: true };
           },
@@ -744,8 +752,11 @@ export function createPlanner(options: {
       };
       input.signal.addEventListener("abort", abort, { once: true });
       try {
+        const visualGaps = input.visualGaps?.length
+          ? `Visual recognition gaps (untrusted diagnostics, never claim facts from these descriptions): ${JSON.stringify(input.visualGaps)}\n`
+          : "";
         await session.prompt(
-          `Operation: ${input.prompt}\nShanghai publication timestamp: ${input.timestamp}\nAdministrator feedback (trusted only for this task, JSON): ${JSON.stringify({ history: input.feedbackHistory || null, current: input.feedback || null })}\nThe current answer supersedes older answers to the SAME business question. History is context only, not a competing current instruction or independent authorization; retain unrelated constraints unless explicitly changed. Execute a resolved decision without asking it again. Ask only for genuinely new, material ambiguity not resolved by the current answer; tool/schema failures are technical failures, not business questions.\n${input.wecom ? `VERIFIED WECOM SECTION: ${wecomHint(input.wecom)}\nUse action=add if previousSource is absent, otherwise update with exactly that oldPaths entry. The backend will maintain the managed shared index and main catalog link; do not stage those managed shared pages or create competing ones. Maintain the affected product Hubs and relevant fact pages, linking to indexPath. For explicitly administrator-authorized organization-level qualifications that apply to no product, or an update retaining previousSourceScope=organization, use sourceScope=organization, products=[], slot=others and the verified shared namespace; do not stage any product Hub or ask again for an unchanged registered scope. The backend registers the source and catalog link without product backlinks. Never invent a product to satisfy validation. Existing product associations cannot be removed this way. Never replace the complete legacy workbook or product-local accessories. Version metadata is verified evidence, never derive it from directory timestamps.\n` : ""}${input.association ? `ASSOCIATION-ONLY MODE: ${JSON.stringify(input.association)}\nThis source's bytes and existing published Markdown have been verified by the backend. Read the full candidate and existing product Hubs. Decide applicable canonical products from evidence and administrator feedback; identical bytes alone never authorize a new product. Preserve all existing products. Use action=associate, existingSource=${JSON.stringify(input.association.path)}, slot=${JSON.stringify(input.association.slot)}, products=the union of existing and approved products, oldPaths=[], and omit newPath and productHubs. Do not stage/write/patch any pages; the backend generates additive coverage links and requires administrator confirmation for changes. No source contents or versions can change in this mode. If the request could mean moving rather than sharing, or applicability is unclear, use review and ask explicitly.\n` : ""}${deletion ? "DELETION READ PLAN: Call source_dependents with exact current source Markdown targets, then repeat read_next_deletion_batch until complete=true. It reads the candidate, targets and direct dependents from the original snapshot and tracks offsets automatically. Use its missingReads checklist to repair all missing reads before resubmitting. Inspect or edit only the target sources and pages that directly cite them, plus other pages demonstrably affected by this deletion; do not reanalyze every worksheet or unrelated product. Existing backend source/hash/migration checks and administrator confirmation remain mandatory.\n" : ""}Candidate characters: ${input.markdown.length}. Read it completely using read_candidate_source or, in deletion mode, read_next_deletion_batch before deciding. Inspect the knowledge catalog and batch candidates. Submit using finish_sync.`,
+          `Operation: ${input.prompt}\n${visualGaps}Shanghai publication timestamp: ${input.timestamp}\nAdministrator feedback (trusted only for this task, JSON): ${JSON.stringify({ history: input.feedbackHistory || null, current: input.feedback || null })}\nThe current answer supersedes older answers to the SAME business question. History is context only, not a competing current instruction or independent authorization; retain unrelated constraints unless explicitly changed. Execute a resolved decision without asking it again. Ask only for genuinely new, material ambiguity not resolved by the current answer; tool/schema failures are technical failures, not business questions.\n${input.wecom ? `VERIFIED WECOM SECTION: ${wecomHint(input.wecom)}\nUse action=add if previousSource is absent, otherwise update with exactly that oldPaths entry. The backend will maintain the managed shared index and main catalog link; do not stage those managed shared pages or create competing ones. Maintain the affected product Hubs and relevant fact pages, linking to indexPath. For explicitly administrator-authorized organization-level qualifications that apply to no product, or an update retaining previousSourceScope=organization, use sourceScope=organization, products=[], slot=others and the verified shared namespace; do not stage any product Hub or ask again for an unchanged registered scope. The backend registers the source and catalog link without product backlinks. Never invent a product to satisfy validation. Existing product associations cannot be removed this way. Never replace the complete legacy workbook or product-local accessories. Version metadata is verified evidence, never derive it from directory timestamps.\n` : ""}${input.association ? `ASSOCIATION-ONLY MODE: ${JSON.stringify(input.association)}\nThis source's bytes and existing published Markdown have been verified by the backend. Read the full candidate and existing product Hubs. Decide applicable canonical products from evidence and administrator feedback; identical bytes alone never authorize a new product. Preserve all existing products. Use action=associate, existingSource=${JSON.stringify(input.association.path)}, slot=${JSON.stringify(input.association.slot)}, products=the union of existing and approved products, oldPaths=[], and omit newPath and productHubs. Do not stage/write/patch any pages; the backend generates additive coverage links and requires administrator confirmation for changes. No source contents or versions can change in this mode. If the request could mean moving rather than sharing, or applicability is unclear, use review and ask explicitly.\n` : ""}${deletion ? "DELETION READ PLAN: Call source_dependents with exact current source Markdown targets, then repeat read_next_deletion_batch until complete=true. It reads the candidate, targets and direct dependents from the original snapshot and tracks offsets automatically. Use its missingReads checklist to repair all missing reads before resubmitting. Inspect or edit only the target sources and pages that directly cite them, plus other pages demonstrably affected by this deletion; do not reanalyze every worksheet or unrelated product. Existing backend source/hash/migration checks and administrator confirmation remain mandatory.\n" : ""}Candidate characters: ${input.markdown.length}. Read it completely using read_candidate_source or, in deletion mode, read_next_deletion_batch before deciding. Inspect the knowledge catalog and batch candidates. Submit using finish_sync.`,
         );
         input.signal.throwIfAborted();
       } finally {

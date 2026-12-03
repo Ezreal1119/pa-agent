@@ -113,6 +113,31 @@ test('decorative omissions publish automatically with honest source/report recor
   await f.restart(); assert.equal((await f.service.get(job.id)).items[0].automaticOmissions.length, 1);
 });
 
+test('a largely readable region publishes with an explicit local gap and no manual decision', async t => {
+  const f = await fixture(t, { handler: () => ({ complete: false, mostlyReadable: true,
+    text: 'DT610 user guide. The power button is on the right. The battery connects underneath the rear cover.',
+    issues: ['The rear connector rating is unreadable but might be 24V.'] }) });
+  const item = (await f.start()).items[0];
+  assert.equal(item.status, 'published', item.reason);
+  assert.equal(item.automaticOmissions[0].decisions[0].kind, 'local_gap');
+  assert.equal(item.visualReview, undefined);
+  const source = await fs.readFile(path.join(f.service.root, target), 'utf8');
+  assert.match(source, /The power button is on the right/);
+  assert.match(source, /could not be verified/);
+  assert.doesNotMatch(source, /24V/);
+  assert.match(f.seen[0].visualGaps[0].issues[0], /24V/);
+  assert.equal(f.requests.length, 1);
+});
+
+test('an OCR coverage claim with only a model name still requires review', async t => {
+  const f = await fixture(t, { handler: () => ({ complete: false, mostlyReadable: true,
+    text: 'DT610', issues: ['The instructions and the specifications are unreadable.'] }) });
+  const item = (await f.start()).items[0];
+  assert.equal(item.status, 'needs_review');
+  assert.equal(item.visualReview.issues.length, 1);
+  assert.equal(f.seen.length, 0);
+});
+
 test('automatic omission keeps incomplete OCR checkpoints, is source-bound and does not create administrator decisions', async t => {
   const f = await fixture(t, { handler: () => ({ complete: false, text: 'Readable details', issues: ['Decorative border is clipped.'] }) });
   const result = await f.run();

@@ -21,16 +21,17 @@ export type VisualResolution = {
 export type PartialVisualEvidence = VisualIssue & {
   sourceHash: string;
   text: string;
+  mostlyReadable?: true;
 };
 export type AutomaticVisualOmission = {
-  policyVersion: 1 | 2;
+  policyVersion: 1 | 2 | 3;
   issueId: string;
   sourceHash: string;
   imageHash: string;
   file: string;
   label: string;
   issues: string[];
-  decisions: { kind: "decorative" | "duplicate" | "incidental"; reason: string; evidenceFile?: string; quote?: string }[];
+  decisions: { kind: "decorative" | "duplicate" | "incidental" | "local_gap"; reason: string; evidenceFile?: string; quote?: string }[];
 };
 export type VisualReviewSubmission = {
   revision: string;

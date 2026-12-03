@@ -36,6 +36,56 @@ test('no-change requires current administrator evidence, a current source, and z
   ]) assert.throws(() => buildPlan(base, staged, d, text, answer, deletion, association, wecom));
 });
 
+test('automatic no-change checks exact contents before treating an input as a duplicate', () => {
+  const duplicate = decision({ noChangeEvidence: { existingHash: hash(text), basis: 'identical' } });
+  assert.equal(buildPlan(base, new Map(), duplicate, text.replaceAll('\n', '\r\n'), '').changes.length, 0);
+  assert.throws(() => buildPlan(base, new Map(), duplicate, text.replace('Type-C', 'Type-A'), ''), /Markdown differ/);
+  assert.throws(() => buildPlan(base, new Map(), { ...duplicate, noChangeEvidence: { ...duplicate.noChangeEvidence, basis: 'retain_current' }, versionEvidence: '' }, text, ''), /documented comparison/);
+});
+
+test('automatic duplicate records its check time and conflicting input remains available without a decision', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sync-autonomous-comparison-'));
+  const conflict = text.replace('Type-C', 'Type-A');
+  const options = { dataDir: root, maxBytes: 1024 * 1024, timeoutMs: 30000,
+    modelId: () => 'fixture', redact: error => error.message,
+    converter: () => async file => {
+      const bytes = await fs.readFile(file);
+      return { markdown: bytes.toString(), sourceHash: hash(bytes), version: 8, coverage: [], visual: emptyUsage() };
+    },
+    planner: () => async input => ({ decision: decision({
+      noChangeEvidence: { existingHash: hash(text), basis: input.markdown === text ? 'identical' : 'retain_current' },
+      versionEvidence: 'Both editions have the same printed date; cable types differ.',
+    }), staged: new Map() }),
+  };
+  let service = new SyncService(options);
+  t.after(async () => { await service.close(); await fs.rm(root, { recursive: true, force: true }); });
+  for (const [name, value] of base) {
+    const file = path.join(service.root, name);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, value);
+  }
+  await service.init();
+  const duplicate = await service.upload('repeat.txt', (async function* () { yield Buffer.from(text); })());
+  const differing = await service.upload('different.txt', (async function* () { yield Buffer.from(conflict); })());
+  const job = await service.start([duplicate.id, differing.id]);
+  await service.waitFor(job.id);
+  await service.close();
+  service = new SyncService(options);
+  await service.init();
+  const report = await service.get(job.id);
+  const compared = report.items.find(item => item.name === 'repeat.txt');
+  const retained = report.items.find(item => item.name === 'different.txt');
+  assert.equal(compared.status, 'unchanged');
+  assert.ok(Date.parse(compared.verifiedAt));
+  assert.equal(compared.sourceDeleted, true);
+  assert.equal(retained.status, 'unchanged');
+  assert.equal(retained.cleanupError, undefined);
+  assert.deepEqual((await service.incoming()).map(item => item.name), ['different.txt']);
+  assert.ok(service.wasAttempted((await service.incoming())[0]));
+  await assert.rejects(service.cleanup(job.id, retained.id), /kept for later comparison/);
+  assert.deepEqual(await catalog(service.root), base);
+});
+
 test('semantic duplicate finishes without library changes and survives restart as unchanged', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sync-no-change-'));
   const options = { dataDir: root, maxBytes: 1024 * 1024, timeoutMs: 30000,

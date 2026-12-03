@@ -267,7 +267,10 @@ export type Decision = {
   productHubs?: { product: string; path: string }[];
   logEntry?: string;
   action: "add" | "update" | "review" | "delete" | "associate" | "no_change";
-  noChangeEvidence?: { existingHash: string; administratorInstruction: string };
+  noChangeEvidence?: { existingHash: string } & (
+    { basis: "identical" | "retain_current" } | { administratorInstruction: string }
+  );
+  newProductEvidence?: { product: string; quote: string }[];
   existingSource?: string;
   reason: string;
   summary: string;
@@ -336,6 +339,7 @@ export type Item = {
   elapsedMs?: number;
   reason?: string;
   summary?: string;
+  verifiedAt?: string;
   coverage?: string[];
   plan?: Plan;
   sourceDeleted?: boolean;

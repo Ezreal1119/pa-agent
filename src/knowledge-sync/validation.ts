@@ -195,15 +195,25 @@ export function buildPlan(
     if (deletion || association || wecom || d.sourceScope)
       throw new PlanError(["No-change completion is only available for ordinary synced inputs."]);
     if (!source || excluded(source) || !base.has(source) ||
-        !/^[^/]+\/(?:brochure|specs|user_guide|presentation|accessories|others)\/[^/]+\/[^/]+\.md$/.test(source))
+        !/^(?:[^/]+\/(?:brochure|specs|user_guide|presentation|accessories|others)|_shared\/[\w-]+)\/[^/]+\/[^/]+\.md$/.test(source))
       throw new PlanError(["No-change completion requires an existing source Markdown path."]);
     relative(source);
-    if (!evidence || evidence.existingHash !== hash(base.get(source)!) ||
-        typeof evidence.administratorInstruction !== "string" ||
-        !evidence.administratorInstruction.trim() ||
-        !feedback.trim() || !feedback.includes(evidence.administratorInstruction))
-      throw new PlanError(["No-change completion requires the current source hash and an exact quotation of the administrator's keep-current/no-update instruction."]);
-    if (staged.size || d.oldPaths.length || d.newPath || d.productHubs?.length || d.authorizedException)
+    const existing = base.get(source)!;
+    if (!evidence || evidence.existingHash !== hash(existing))
+      throw new PlanError(["No-change completion requires the current source hash."]);
+    if ("basis" in evidence) {
+      if (evidence.basis === "identical") {
+        const normalized = (text: string) => text.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").replace(/^\n+|\n+$/g, "");
+        if (!markdown.trim() || normalized(markdown) !== normalized(existing))
+          throw new PlanError(["Converted and published Markdown differ. For equivalent facts, older versions or unresolved version order, use basis=retain_current with the comparison in versionEvidence; it preserves the input."]);
+      } else if (evidence.basis !== "retain_current" || !d.versionEvidence?.trim()) {
+        throw new PlanError(["Keeping the current source automatically requires a documented comparison in versionEvidence."]);
+      }
+    } else if (typeof evidence.administratorInstruction !== "string" || !evidence.administratorInstruction.trim() ||
+        !feedback.includes(evidence.administratorInstruction)) {
+      throw new PlanError(["No-change completion requires an exact quotation of the administrator's keep-current/no-update instruction or an automatic basis."]);
+    }
+    if (staged.size || d.oldPaths.length || d.newPath || d.productHubs?.length || d.newProductEvidence?.length || d.authorizedException)
       throw new PlanError(["No-change completion cannot stage edits, replace sources, change coverage or authorize exceptions."]);
     if (!d.reason.trim() || !d.summary.trim())
       throw new PlanError(["No-change completion requires a reason and summary."]);
@@ -391,13 +401,22 @@ export function buildPlan(
     else newSource = candidate;
     // Existing Hubs also identify products whose sources are entirely shared.
     // Resolve only against the original library, never staged or overridden Hubs.
-    for (const product of d.products)
+    for (const product of d.products) {
       if (
         ![...base.keys()].some((p) => p.startsWith(`${product}/`)) &&
         !base.has(resolved.get(product)!) &&
         !feedback.trim()
-      )
-        fail(`New products require administrator feedback: ${product}.`);
+      ) {
+        const quotes = (d.newProductEvidence ?? []).filter(entry => entry.product === product);
+        const productToken = new RegExp(`(?:^|[^a-z0-9_-])${product.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g, "\\$&")}(?=$|[^a-z0-9_-])`, "i");
+        const possibleExistingHub = [...base.keys()].some(p =>
+          hubPattern.test(p) && hubKey(path.posix.basename(p, ".md")) === hubKey(product));
+        const quote = quotes[0]?.quote;
+        if (d.action !== "add" || possibleExistingHub || quotes.length !== 1 || !quote?.trim() ||
+            !markdown.includes(quote) || !productToken.test(quote))
+          fail(`New products require administrator feedback or an exact model quote from the incoming document: ${product}.`);
+      }
+    }
     if (!markdown.trim()) fail("Empty converted Markdown.");
     if (newSource) next.set(newSource, markdown);
   }

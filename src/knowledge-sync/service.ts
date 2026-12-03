@@ -60,6 +60,10 @@ const currentAnswer = (item: Item): string => {
   }
   return text;
 };
+const retainsInput = (item: Item) => {
+  const evidence = item.plan?.decision.noChangeEvidence;
+  return evidence && "basis" in evidence && evidence.basis === "retain_current";
+};
 const attemptOf = (item: Item): Attempt => ({
   id: item.id,
   status: item.status,
@@ -150,7 +154,7 @@ export class SyncService {
           item.status = job.kind === "delete" ? "deleted" : item.plan?.decision.action === "no_change" ? "unchanged" : "published";
           item.stage = item.status === "unchanged" ? "Completed · no changes" : "Published";
           if (job.kind === "delete") job.confirmed = true;
-          else if (!item.sourceDeleted)
+          else if (!item.sourceDeleted && !retainsInput(item))
             item.cleanupError = item.status === "unchanged"
               ? "No-change completion recovered. Retry input cleanup."
               : "Publication recovered. Retry input cleanup.";
@@ -577,7 +581,7 @@ export class SyncService {
       );
       const old = job.items[index];
       if (!old) throw new SyncError("Item not found.", 404);
-      if (["published", "deleted", "unchanged"].includes(old.status))
+      if (["published", "deleted"].includes(old.status) || old.status === "unchanged" && !retainsInput(old))
         throw new SyncError(
           "This item is already committed. Use cleanup retry, or upload a new revision.",
           409,
@@ -794,6 +798,7 @@ export class SyncService {
       const item = job.items.find((i) => i.id === itemId);
       if (!item || !["published", "duplicate", "unchanged"].includes(item.status))
         throw new SyncError("Only committed inputs can be cleaned.");
+      if (retainsInput(item)) throw new SyncError("This differing input is kept for later comparison.", 409);
       await this.clean(job, item);
       return structuredClone(job);
     } finally {
@@ -929,6 +934,7 @@ export class SyncService {
               const fast=this.fastDuplicate(item,selected);
               if(fast){
                 item.status="duplicate";item.stage="Duplicate";
+                item.verifiedAt = new Date().toISOString();
                 item.reason=`同名同内容输入已入库，已核对当前覆盖：${selected.coveredProducts.join(", ")}。如需增加型号，请使用下方 Review product coverage。\n匹配正文：${selected.path}`;
               }else{item.associationOnly=true;reusable=current.get(selected.path)!;}
             }
@@ -1033,6 +1039,7 @@ export class SyncService {
             const fast=this.fastDuplicate(item,association);
             if(fast){
               item.status="duplicate";item.stage="Duplicate";item.reason=`同名同内容输入已入库，已核对当前覆盖：${association.coveredProducts.join(", ")}。\n匹配正文：${association.path}`;
+              item.verifiedAt = new Date().toISOString();
               await this.clean(job,item);continue;
             }
             item.associationOnly=true;
@@ -1042,6 +1049,7 @@ export class SyncService {
         const wecom = item.wecom ? contextFor(item.wecom,base) : undefined;
         if (wecom?.previous && !wecom.previous.withdrawn && !item.feedback.trim() && wecom.previous.hash === hash(markdown)) {
           item.status="duplicate";item.stage="Duplicate";item.reason="已核验同一 WeCom 文档/工作表的已发布正文，无需重复发布。";
+          item.verifiedAt = new Date().toISOString();
           await this.clean(job,item);continue;
         }
         const result = await planner({
@@ -1068,6 +1076,8 @@ export class SyncService {
           update: () => this.progress(job),
           association,
           wecom,
+          visualGaps: item.automaticOmissions?.filter(o => o.policyVersion === 3)
+            .map(o => ({ region: o.label, issues: o.issues })),
           validate: decision => verifyRetirement(this.options.dataDir,base,decision),
         });
         if (
@@ -1108,12 +1118,16 @@ export class SyncService {
           // no-change completion apart from an ordinary publication.
           item.status = "waiting_to_publish";
           item.stage = "Completing · no changes";
+          const file = await safePath(this.inbox, item.name);
+          if (hash(await fs.readFile(file)) !== item.sourceHash)
+            throw new SyncError("Incoming file changed since the comparison. Re-Sync the new file.", 409);
+          item.verifiedAt = new Date().toISOString();
           await this.event(job, item);
           await this.publisher.publish(item.id, item.plan, abort);
           item.status = "unchanged";
           item.stage = "Completed · no changes";
           await this.event(job, item);
-          await this.clean(job, item);
+          if (!retainsInput(item)) await this.clean(job, item);
         } else if (result.decision.action==="associate" && !item.plan.changes.length && !item.feedback.trim()){
           item.status="duplicate";item.stage="Duplicate";
           item.reason=`已核对，要求覆盖的型号均已关联：${result.decision.products.join(", ")}。\n匹配正文：${association!.path}`;
@@ -1152,7 +1166,7 @@ export class SyncService {
         if (job.kind === "sync" && (await this.publisher.committed(item.id))) {
           item.status = item.plan?.decision.action === "no_change" ? "unchanged" : "published";
           item.stage = item.status === "unchanged" ? "Completed · no changes" : "Published";
-          item.cleanupError =
+          item.cleanupError = retainsInput(item) ? undefined :
             item.status === "unchanged"
               ? "No-change completion succeeded; retry cleanup after resolving storage errors."
               : "Publication succeeded; retry cleanup after resolving storage errors.";

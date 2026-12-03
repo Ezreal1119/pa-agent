@@ -684,8 +684,13 @@ test("new-product authorization uses original identity, not staged or unrelated 
     versionEvidence: "First publication", authorizedException: false, reviewedPaths: [],
   };
   const needsAuthorization = e => e.review === true &&
-    e.problems.includes("New products require administrator feedback: NEW.");
+    e.problems.some(problem => problem.startsWith("New products require administrator feedback or an exact model quote"));
   assert.throws(() => buildPlan(base, staged, d, "new source", ""), needsAuthorization);
+  const quote = "Model: NEW";
+  const supported = { ...d, newProductEvidence: [{ product: "NEW", quote }] };
+  assert.ok(buildPlan(base, staged, supported, quote, ""));
+  assert.throws(() => buildPlan(base, staged, supported, "Model: OTHER", ""), needsAuthorization);
+  assert.throws(() => buildPlan(base, staged, { ...d, newProductEvidence: [{ product: "NEW", quote: "Model: NEW-Pro" }] }, "Model: NEW-Pro", ""), needsAuthorization);
   // Explicit administrator feedback still authorizes an actual new product.
   assert.ok(buildPlan(base, staged, d, "new source", "Allow creation of NEW"));
   const unrelatedHub = "product-knowledge-vault/products/OTHER.md";
@@ -705,6 +710,7 @@ test("new-product authorization uses original identity, not staged or unrelated 
     ["product-knowledge-vault/products/New.md", "# Existing B"],
   ]);
   assert.throws(() => buildPlan(ambiguous, staged, d, "new source", ""), needsAuthorization);
+  assert.throws(() => buildPlan(ambiguous, staged, supported, quote, ""), needsAuthorization);
 });
 
 test("cleanup never deletes a changed input and retry does not republish; 90-day pruning leaves reports intact", async (t) => {
