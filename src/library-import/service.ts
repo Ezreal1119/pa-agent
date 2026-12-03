@@ -62,11 +62,11 @@ export class LibraryImportService {
   }
   private async event(run:LibraryRun,type:string,item?:LibraryItem){await fs.appendFile(await safePath(this.root,`${run.id}.jsonl`),JSON.stringify({time:now(),type,status:run.status,sourceReport:run.sourceReport,...(item?{item}:{})})+'\n',{mode:0o600});}
   async get(id:string):Promise<LibraryRun>{if(!runPattern.test(id))throw new SyncError('Library import report not found.',404);const r=await readJson<LibraryRun|undefined>(path.join(this.root,`${id}.json`),undefined);if(!r)throw new SyncError('Library import report not found.',404);return r;}
-  async list(){
+  async list(limit=100){
     const names=await fs.readdir(await safePath(this.root)).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
     const candidates=await Promise.all(names.filter(n=>/^[a-f0-9-]{36}\.summary\.json$/.test(n)).map(async name=>({name,mtime:(await fs.lstat(await safePath(this.root,name))).mtimeMs})));
     candidates.sort((a,b)=>b.mtime-a.mtime);
-    return Promise.all(candidates.slice(0,100).map(c=>readJson<Omit<LibraryRun,'items'>>(path.join(this.root,c.name),null!)));
+    return Promise.all(candidates.slice(0,limit).map(c=>readJson<Omit<LibraryRun,'items'>>(path.join(this.root,c.name),null!)));
   }
   async status(){
     const missing=missingConfig(this.options.config);if(!this.options.modelConfigured())missing.push('API_KEY / BASE_URL / MODEL_ID');

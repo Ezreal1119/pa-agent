@@ -15,6 +15,7 @@ import {
 } from "./office-embeddings.js";
 import { tileOffsets } from "./visual-tiles.js";
 import { docxFonts } from "./docx-fonts.js";
+import { SYNC_TEXT_ONLY_PDF_PAGES } from "./config.js";
 import type { NativeSpan } from "./pdf-native-text.js";
 const request = JSON.parse(
   await new Promise<string>((resolve) => {
@@ -186,26 +187,46 @@ try {
       });
       const doc = await task.promise;
       try {
-        if (doc.numPages > config.maxPages)
+        const textOnly = ext === ".pdf" && doc.numPages >= SYNC_TEXT_ONLY_PDF_PAGES;
+        if (textOnly) {
+          const noText: number[] = [];
+          for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
+            const page = await doc.getPage(pageNo);
+            try {
+              const { items } = await page.getTextContent();
+              if (!items.some(item => "str" in item && /[\p{L}\p{N}]/u.test(item.str))) noText.push(pageNo);
+            } finally {
+              page.cleanup();
+            }
+          }
+          const scope = `Text-only PDF import: ${doc.numPages - noText.length}/${doc.numPages} pages contain extractable text. Rendering and visual recognition were skipped.`;
+          coverage.push(scope);
+          const missing = noText.length ? `Pages without extractable text: ${noText.join(", ")}.` : "";
+          if (missing) coverage.push(missing);
+          if (!markdown.trim() || noText.length > doc.numPages / 2)
+            throw new Error(`The long PDF has insufficient extractable text (${doc.numPages - noText.length}/${doc.numPages} pages). Provide a searchable PDF for text-only Sync.`);
+          markdown += `\n\n## Conversion scope\n\n${scope}\n${missing ? `\n${missing}\n` : ""}`;
+        } else if (doc.numPages > config.maxPages) {
           throw new Error(
             `Document has ${doc.numPages} pages; page limit ${config.maxPages}.`,
           );
+        }
         if (request.expectedPages && doc.numPages !== request.expectedPages)
           throw new Error(
             `Rendered slide count ${doc.numPages} differs from source ${request.expectedPages}.`,
           );
-        for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
+        const pagesToRender = textOnly ? 0 : doc.numPages;
+        for (let pageNo = 1; pageNo <= pagesToRender; pageNo++) {
           const page = await doc.getPage(pageNo);
           const base = page.getViewport({ scale: 1 });
-          // Large-format pages carry physically large text, so 1× (72 dpi) stays legible.
-          const scale = Math.min(
-            2,
-            Math.sqrt(config.maxPixels / (base.width * base.height)),
-          );
-          if (scale < 1)
+          if (Math.ceil(base.width) * Math.ceil(base.height) > config.maxPixels)
             throw new Error(
               `Page ${pageNo}: ${Math.ceil(base.width)}×${Math.ceil(base.height)} pt exceeds render pixel limit ${config.maxPixels} even at 72 dpi.`,
             );
+          // Reserve space for integer canvas dimensions while retaining 72 dpi minimum.
+          const scale = Math.max(1, Math.min(2,
+            Math.sqrt(config.maxPixels / ((base.width + 1) * (base.height + 1))),
+          ));
           const viewport = page.getViewport({ scale });
           if (scale < 2)
             coverage.push(

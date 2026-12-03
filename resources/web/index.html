@@ -5,8 +5,8 @@
   <meta name="description" content="Product Expert workspace for product knowledge, UMS, and conversations.">
   <title>Product Expert · Workspace</title>
   <link rel="icon" type="image/png" href="/favicon.png?v=patrick-1">
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/memory-injection.css"><link rel="stylesheet" href="/prompt.css">
-  <script defer src="/vendor/marked.js"></script><script defer src="/vendor/purify.js"></script><script defer src="/app.js"></script><script defer src="/memory-injection.js"></script><script defer src="/memory-editor.js"></script><script defer src="/prompt.js"></script>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/memory-injection.css"><link rel="stylesheet" href="/prompt.css"><link rel="stylesheet" href="/sync-overview.css">
+  <script defer src="/vendor/marked.js"></script><script defer src="/vendor/purify.js"></script><script defer src="/app.js"></script><script defer src="/memory-injection.js"></script><script defer src="/memory-editor.js"></script><script defer src="/prompt.js"></script><script defer src="/sync-overview.js"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -31,7 +31,7 @@
       </div>
     </aside>
     <main class="main-panel">
-      <header class="topbar"><button id="sessions-toggle" class="top-button sessions-toggle" aria-controls="sessions" aria-expanded="false" aria-label="Open conversations">☰</button><div class="breadcrumb">Workspace <span>/</span> <strong id="chat-title">New conversation</strong></div><div class="top-actions"><button id="inspector-toggle" class="top-button" aria-controls="context-inspector" aria-expanded="false">◫ Debug information</button><button id="settings-top" class="top-button" aria-label="Agent settings">⚙</button><button id="logout-top" class="top-button" aria-label="Sign out">↪</button><div class="connection"><span id="connection-dot" class="status-dot"></span><span id="connection-text">Checking configuration</span></div></div></header>
+      <header class="topbar"><button id="sessions-toggle" class="top-button sessions-toggle" aria-controls="sessions" aria-expanded="false" aria-label="Open conversations">☰</button><div class="breadcrumb">Workspace <span>/</span> <strong id="chat-title">New conversation</strong></div><div class="top-actions"><button id="inspector-toggle" class="top-button" aria-controls="context-inspector" aria-expanded="false">◫ Debug information</button><button id="sync-overview-toggle" class="top-button sync-overview-toggle" aria-controls="sync-overview" aria-expanded="false">Sync</button><button id="settings-top" class="top-button" aria-label="Agent settings">⚙</button><button id="logout-top" class="top-button" aria-label="Sign out">↪</button><div class="connection"><span id="connection-dot" class="status-dot"></span><span id="connection-text">Checking configuration</span></div></div></header>
       <div class="workspace">
         <section class="conversation" aria-label="Conversation">
           <div id="chat-scroll" class="chat-scroll">
@@ -72,6 +72,16 @@
             <div class="composer-foot"><span>Answers use your knowledge base. Verify important details.</span><span id="round-count">Context 0 / 5 turns</span></div>
           </div>
         </section>
+        <aside id="sync-overview" class="sync-overview" aria-labelledby="sync-overview-title">
+          <div class="sync-overview-header">
+            <h2 id="sync-overview-title">Scheduled tasks</h2>
+            <button id="sync-overview-refresh" type="button" aria-label="Refresh scheduled tasks" title="Refresh scheduled tasks">↻</button>
+            <button id="sync-overview-close" type="button" aria-label="Close scheduled tasks">×</button>
+          </div>
+          <p class="sync-overview-zone">Beijing time</p>
+          <p id="sync-overview-status" class="sync-overview-status" role="status">Loading scheduled tasks…</p>
+          <div id="sync-overview-list" class="sync-overview-list"></div>
+        </aside>
         <aside id="context-inspector" class="inspector" aria-label="Debug information" hidden>
           <div class="inspector-title"><span>Debug information</span><button id="inspector-close" class="inspector-close" aria-label="Close debug information">×</button></div>
           <p class="inspector-subtitle">Inspect the context behind each answer.</p>

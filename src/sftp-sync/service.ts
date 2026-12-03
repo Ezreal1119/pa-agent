@@ -80,12 +80,12 @@ export class SftpSyncService {
     const reports=await this.list();
     return {configured:!missing.length,missing,listError,recoveryError:this.recoveryError,paths,invalid,pathsFile:this.config.pathsFile,maxFileBytes:this.config.maxBytes,running:this.running?.id || reports.find(r=>active(r.status))?.id,reports};
   }
-  async list() {
+  async list(limit = 100) {
     await safePath(this.root);
     const names = await fs.readdir(this.root).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
     const candidates = await Promise.all(names.filter(n=>/^[a-f0-9-]{36}\.summary\.json$/.test(n)).map(async name=>({name,mtime:(await fs.lstat(await safePath(this.root,name))).mtimeMs})));
     candidates.sort((a,b)=>b.mtime-a.mtime);
-    return Promise.all(candidates.slice(0,100).map(({name})=>readJson<Omit<ImportRun,'items'>>(path.join(this.root,name),null!)));
+    return Promise.all(candidates.slice(0,limit).map(({name})=>readJson<Omit<ImportRun,'items'>>(path.join(this.root,name),null!)));
   }
 
   async get(id: string): Promise<ImportRun> {

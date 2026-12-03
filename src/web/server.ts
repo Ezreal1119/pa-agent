@@ -85,9 +85,10 @@ import { researchRoute } from "../research/routes.js";
 import { ResearchError, config as researchConfig, type ResearchConfig } from "../research/domain.js";
 import { SyncService } from "../knowledge-sync/service.js";
 import { AutoSync } from "../knowledge-sync/auto-sync.js";
+import { syncOverview } from "./sync-overview.js";
 import { AutoSyncSocket, autoSyncSocketPath } from "../knowledge-sync/auto-sync-socket.js";
 import { KnowledgeLibrary, LIBRARY_MAX_EDIT_BYTES } from "../knowledge-sync/library.js";
-import { SYNC_MAX_FILE_BYTES } from "../knowledge-sync/config.js";
+import { SYNC_MAX_FILE_BYTES, SYNC_MAX_RENDER_PIXELS } from "../knowledge-sync/config.js";
 import { createPlanner, type Planner } from "../knowledge-sync/agent.js";
 import { createConverter, type Converter } from "../knowledge-sync/converter.js";
 import { SyncError, knowledgeLock } from "../knowledge-sync/core.js";
@@ -226,7 +227,7 @@ export async function createWebServer(options: WebOptions = {}) {
   await new UsageLedger(dataDir).init();
   const synchronize = new SyncService({ dataDir, maxBytes: SYNC_MAX_FILE_BYTES, maxBatchMarkdownBytes: boundedSetting(syncEnv.SYNC_MAX_BATCH_MARKDOWN_BYTES, 16777216, 1048576, 134217728, "SYNC_MAX_BATCH_MARKDOWN_BYTES"), timeoutMs: syncTimeout, modelId: () => settings.modelId, redact,
     planner: options.sync?.planner ?? (() => createPlanner({ model: { ...settings }, effort: agentSettings.effort, resourcesDir, dataDir, workDir: path.join(dataDir, "knowledge-sync", "agent"), maxCalls: syncCalls, acquire: signal => runGate.acquire(signal) })),
-    converter: options.sync?.converter ?? (() => createConverter({ ...structuredClone(fileConfig), maxFileBytes: SYNC_MAX_FILE_BYTES,
+    converter: options.sync?.converter ?? (() => createConverter({ ...structuredClone(fileConfig), maxFileBytes: SYNC_MAX_FILE_BYTES, maxPixels: SYNC_MAX_RENDER_PIXELS,
       // Dense maintenance pages need more time than interactive chat images.
       vision: { ...fileConfig.vision, timeoutMs: Math.max(fileConfig.vision.timeoutMs, 180_000) },
     }, syncEnv.SYNC_SOFFICE_COMMAND || "soffice", syncVision, signal => runGate.acquire(signal))) });
@@ -799,6 +800,18 @@ export async function createWebServer(options: WebOptions = {}) {
       if (url.pathname.startsWith("/api/sync/")) {
         if (machine) throw new HttpError(403, "Maintenance requires administrator login.");
         const route = url.pathname.slice("/api/sync/".length);
+        if (route === "overview" && method === "GET") {
+          res.setHeader("Cache-Control", "private, no-store");
+          return json(res, 200, { tasks: await syncOverview({
+            auto: { timer: autoSyncSchedule, lastRun: autoSync.status().lastRun,
+              lastFinished: synchronize.latestCompletion(), triggerAvailable: autoSyncSocket.status().available && configured() },
+            imports: [
+              { source: "wecom", timer: wecomSchedule, latest: async () => (await wecomImports.list(1))[0] },
+              { source: "sftp", timer: sftpSchedule, latest: async () => (await sftpSync.list(1))[0] },
+              { source: "library", timer: librarySchedule, latest: async () => (await libraryImports.list(1))[0] },
+            ],
+          }) });
+        }
         if (route === "settings/schedule" && method === "GET") return json(res, 200, {
           ...await autoSyncSchedule.status(), ...autoSync.status(), trigger: autoSyncSocket.status(),
         });
@@ -1299,6 +1312,8 @@ export async function createWebServer(options: WebOptions = {}) {
         "/memory-injection.js": [path.join(resourcesDir, "web/memory-injection.js"), "text/javascript; charset=utf-8"],
         "/memory-injection.css": [path.join(resourcesDir, "web/memory-injection.css"), "text/css; charset=utf-8"],
         "/app.js": [path.join(resourcesDir, "web/app.js"), "text/javascript; charset=utf-8"],
+        "/sync-overview.js": [path.join(resourcesDir, "web/sync-overview.js"), "text/javascript; charset=utf-8"],
+        "/sync-overview.css": [path.join(resourcesDir, "web/sync-overview.css"), "text/css; charset=utf-8"],
         "/style.css": [path.join(resourcesDir, "web/style.css"), "text/css; charset=utf-8"],
         "/vendor/marked.js": [path.join(projectRoot, "node_modules/marked/lib/marked.umd.js"), "text/javascript; charset=utf-8"],
         "/vendor/purify.js": [path.join(projectRoot, "node_modules/dompurify/dist/purify.min.js"), "text/javascript; charset=utf-8"],

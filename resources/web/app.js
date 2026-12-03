@@ -549,7 +549,10 @@ $('settings-form').addEventListener('submit', async event => {
 $('stop').addEventListener('click', async () => { if (state.uploadAbort) { state.uploadAbort.abort(); return; } state.cancelBeforeRun = true; if (!state.current) return note('Cancelling this run…'); $('stop').disabled = true; try { await api(`/api/sessions/${state.current}/stop`, { method: 'POST', body: '{}' }); note('Stopping this run…'); } catch (error) { toast(error.message); } finally { $('stop').disabled = false; } });
 document.addEventListener('keydown', event => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if (!document.querySelector('dialog[open]')) newChat(); }
-  if (event.key === 'Escape' && !document.querySelector('dialog[open]')) { setInspector(false); setSidebar(false); }
+  if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
+    if (document.body.classList.contains('sync-overview-open')) { setSyncOverview(false); $('sync-overview-toggle').focus(); }
+    setInspector(false); setSidebar(false);
+  }
 });
 (async () => {
   try {
@@ -563,11 +566,16 @@ document.addEventListener('keydown', event => {
 function setInspector(open) {
   document.body.classList.toggle('inspector-open', open); $('context-inspector').hidden = !open;
   $('inspector-toggle').setAttribute('aria-expanded', String(open));
-  if (open) setSidebar(false);
+  if (open) { setSyncOverview(false); setSidebar(false); }
 }
 function setSidebar(open) {
   document.body.classList.toggle('sidebar-open', open); $('sessions-toggle').setAttribute('aria-expanded', String(open)); $('sessions-backdrop').hidden = !open;
-  if (open) setInspector(false);
+  if (open) { setSyncOverview(false); setInspector(false); }
+}
+function setSyncOverview(open) {
+  document.body.classList.toggle('sync-overview-open', open);
+  $('sync-overview-toggle').setAttribute('aria-expanded', String(open));
+  if (open) { setInspector(false); setSidebar(false); }
 }
 $('inspector-toggle').addEventListener('click', () => setInspector($('context-inspector').hidden));
 $('inspector-close').addEventListener('click', () => { setInspector(false); $('inspector-toggle').focus(); });

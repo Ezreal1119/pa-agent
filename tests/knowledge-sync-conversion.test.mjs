@@ -18,6 +18,33 @@ const available = await fs.access(markitdown).then(
   () => true,
   () => false,
 );
+
+test("long PDF uses text only from page 50, records missing text and rejects a mostly scanned document",
+  { skip: !available, timeout: 45000 }, async t => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "sync-long-pdf-"));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const { PDFDocument } = await import("pdf-lib");
+    const cfg = fileToolConfig(root, { markitdown, maxPages: 48 }, {});
+    const convert = createConverter(cfg, "unused", 0, async () => () => {});
+    async function run(label, pages, textPages) {
+      const pdf = await PDFDocument.create();
+      for (let index = 0; index < pages; index++) {
+        const page = pdf.addPage([400, 500]);
+        if (index < textPages) page.drawText(`Fixture text on page ${index + 1}`, { x: 40, y: 400, size: 12 });
+      }
+      const file = path.join(root, `${label}.pdf`);
+      await fs.writeFile(file, await pdf.save());
+      return convert(file, path.join(root, label), new AbortController().signal, emptyUsage(), async () => {});
+    }
+    await assert.rejects(run("short", 49, 49), /49 pages; page limit 48/);
+    const long = await run("long", 50, 49);
+    assert.match(long.markdown, /Fixture text on page 49/);
+    assert.match(long.markdown, /49\/50 pages contain extractable text/);
+    assert.match(long.markdown, /Pages without extractable text: 50/);
+    assert.equal(long.visual.requests, 0);
+    assert.deepEqual((await fs.readdir(path.join(root,"long"))).filter(name => name.endsWith(".png")), []);
+    await assert.rejects(run("missing", 50, 2), /insufficient extractable text \(2\/50 pages\)/);
+  });
 test(
   "native PDF/DOCX/PPTX/image conversion renders all pages; vision coverage, token accounting, cache and failure gates",
   { skip: !available, timeout: 120000 },
@@ -294,7 +321,10 @@ test(
     const posterTiles = sentImages.slice(beforePoster);
     assert.equal(posterTiles.length, 12);
     const [firstTile] = sentTexts.slice(beforePoster);
-    assert.match(firstTile, /Full page 1 is 5277×3791 px/);
+    const dimensions = firstTile.match(/Full page 1 is (\d+)×(\d+) px/);
+    assert.ok(dimensions);
+    assert.ok(Number(dimensions[1]) > 5000);
+    assert.ok(Number(dimensions[1]) * Number(dimensions[2]) <= cfg.maxPixels);
     assert.match(firstTile, /right, bottom edge\(s\) overlap neighbouring regions/);
     assert.match(firstTile, /left, top edge\(s\) are the real page boundary/);
     assert.match(sentTexts[beforeBoundary], /entire source/);

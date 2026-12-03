@@ -266,7 +266,7 @@ export class WecomImportService {
     if (!r) throw new SyncError("WeCom report not found.", 404);
     return r;
   }
-  async list() {
+  async list(limit = 100) {
     const names = await fs.readdir(this.root).catch((e) => {
       if (e.code === "ENOENT") return [];
       throw e;
@@ -282,7 +282,7 @@ export class WecomImportService {
     files.sort((a, b) => b.time - a.time);
     return Promise.all(
       files
-        .slice(0, 100)
+        .slice(0, limit)
         .map((f) =>
           readJson<Omit<Run, "items">>(path.join(this.root, f.n), null!),
         ),

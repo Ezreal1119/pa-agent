@@ -38,7 +38,7 @@ export type Converter = (
   update: () => Promise<void>,
   resolutions?: VisualResolution[],
 ) => Promise<Conversion>;
-export const CONVERSION_VERSION = 8;
+export const CONVERSION_VERSION = 9;
 interface ContinuationRecord {
   version: 1;
   sourceHash: string;
