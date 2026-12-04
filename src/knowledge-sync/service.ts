@@ -64,6 +64,9 @@ const retainsInput = (item: Item) => {
   const evidence = item.plan?.decision.noChangeEvidence;
   return evidence && "basis" in evidence && evidence.basis === "retain_current";
 };
+const failedPptx = (job: Job, item: Item) =>
+  job.kind === "sync" && item.status === "failed" && Boolean(item.sourceHash) &&
+  path.extname(item.name).toLowerCase() === ".pptx";
 const attemptOf = (item: Item): Attempt => ({
   id: item.id,
   status: item.status,
@@ -237,6 +240,7 @@ export class SyncService {
   }
   private async event(job: Job, item: Item) {
     await this.save(job);
+    if (failedPptx(job, item)) await this.clean(job, item);
     await fs.appendFile(
       await safePath(this.directory, "events.jsonl"),
       JSON.stringify({
@@ -581,6 +585,8 @@ export class SyncService {
       );
       const old = job.items[index];
       if (!old) throw new SyncError("Item not found.", 404);
+      if (failedPptx(job, old) && old.sourceDeleted)
+        throw new SyncError("The failed PPTX was removed. Upload it again and start a new Sync.", 409);
       if (["published", "deleted"].includes(old.status) || old.status === "unchanged" && !retainsInput(old))
         throw new SyncError(
           "This item is already committed. Use cleanup retry, or upload a new revision.",
@@ -755,8 +761,8 @@ export class SyncService {
             item.cleanupError =
               "Publication succeeded; retry cleanup after resolving storage errors.";
         } else {
-          item.status = "failed";
-          item.stage = "Not published";
+          item.status = this.controller!.signal.aborted ? "stopped" : "failed";
+          item.stage = item.status === "stopped" ? "Stopped" : "Not published";
         }
         item.reason = this.options.redact(e);
         job.status = job.items.some((i) => i.status === "awaiting_confirmation")
@@ -796,8 +802,9 @@ export class SyncService {
     try {
       job = await this.get(id);
       const item = job.items.find((i) => i.id === itemId);
-      if (!item || !["published", "duplicate", "unchanged"].includes(item.status))
-        throw new SyncError("Only committed inputs can be cleaned.");
+      if (!item || !["published", "duplicate", "unchanged"].includes(item.status) &&
+        !(item.cleanupError && failedPptx(job, item)))
+        throw new SyncError("This input is not eligible for cleanup.");
       if (retainsInput(item)) throw new SyncError("This differing input is kept for later comparison.", 409);
       await this.clean(job, item);
       return structuredClone(job);

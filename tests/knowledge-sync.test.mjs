@@ -398,7 +398,60 @@ test("publication waits for readers, rolls back prepared transactions at restart
   );
 });
 
-test("failure/cancellation preserve incoming files; simultaneous starts are rejected", async (t) => {
+test("failed PPTX inputs are removed while the failure report and other inputs are retained", async (t) => {
+  const f = await setup(t, {
+    converter: () => async (source, work) => {
+      const bytes = await fs.readFile(source);
+      if (bytes.toString() === "replacement") throw new Error("Unexpected conversion");
+      await fs.mkdir(work, { recursive: true });
+      await fs.writeFile(path.join(work, "input-copy"), bytes);
+      if (bytes.toString() === "change during conversion") {
+        await fs.writeFile(source, "replacement");
+        throw new Error("Conversion failed after replacement");
+      }
+      if (bytes.toString() === "cannot convert") throw new Error("Conversion failed");
+      return {
+        markdown: bytes.toString(),
+        sourceHash: hash(bytes),
+        coverage: [],
+        visual: emptyUsage(),
+        version: 1,
+      };
+    },
+    planner: () => async (input) => {
+      if (input.markdown === "cannot analyze") throw new Error("Analysis failed");
+      return { decision: { ...proposal(input).decision, action: "review" }, staged: new Map() };
+    },
+  });
+  const incoming = await Promise.all([
+    upload(f.service, "convert.PPTX", "cannot convert"),
+    upload(f.service, "analyze.pptx", "cannot analyze"),
+    upload(f.service, "retain.pdf", "cannot convert"),
+    upload(f.service, "review.pptx", "needs a decision"),
+    upload(f.service, "changed.pptx", "change during conversion"),
+  ]);
+  const report = await done(f.service, (await f.service.start(incoming.map((file) => file.id))).id);
+  const [conversion, analysis, pdf, review, changed] = report.items;
+  for (const item of [conversion, analysis]) {
+    assert.equal(item.status, "failed");
+    assert.equal(item.sourceDeleted, true);
+    assert.equal(item.cleanupError, undefined);
+    await assert.rejects(fs.stat(path.join(f.service.directory, "work", item.id)), { code: "ENOENT" });
+  }
+  assert.equal(conversion.reason, "Conversion failed");
+  assert.equal(analysis.reason, "Analysis failed");
+  await assert.rejects(f.service.resync(report.id, conversion.id, ""), /The failed PPTX was removed/);
+  assert.equal(pdf.status, "failed");
+  assert.equal(review.status, "needs_review");
+  assert.equal(changed.status, "failed");
+  assert.match(changed.cleanupError, /preserved the new file/);
+  assert.equal(await fs.readFile(path.join(f.service.inbox, changed.name), "utf8"), "replacement");
+  assert.deepEqual((await f.service.incoming()).map((file) => file.name).sort(), [
+    changed.name, pdf.name, review.name,
+  ]);
+});
+
+test("cancellation preserves a PPTX input; simultaneous starts are rejected", async (t) => {
   let enter;
   const entered = new Promise((r) => (enter = r));
   const f = await setup(t, {
@@ -411,7 +464,7 @@ test("failure/cancellation preserve incoming files; simultaneous starts are reje
       );
     },
   });
-  const file = await upload(f.service);
+  const file = await upload(f.service, "cancelled.pptx");
   const job = await f.service.start([file.id]);
   await entered;
   await assert.rejects(f.service.start([file.id]), /already active/);

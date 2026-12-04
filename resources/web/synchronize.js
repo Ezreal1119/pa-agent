@@ -565,7 +565,8 @@ async function renderJob(job) {
         matches.append(el("p", "Product coverage review uses the existing published Markdown. Source contents and versions stay unchanged."));
       content.append(matches);
     }
-    const hint = item.visualReview ? undefined : statusHint(item.status, job.kind);
+    const failedInputRemoved = job.kind === "sync" && item.status === "failed" && item.sourceDeleted;
+    const hint = item.visualReview || failedInputRemoved ? undefined : statusHint(item.status, job.kind);
     if (hint) content.append(el("p", hint, "sync-hint"));
     const choices = reviewChoices(item);
     let decisionAnchor, decisionEvidence;
@@ -653,7 +654,9 @@ async function renderJob(job) {
       content.append(
         el(
           "p",
-          item.sourceDeleted
+          failedInputRemoved
+            ? "Original automatically removed after processing failed."
+            : item.sourceDeleted
             ? "Original removed after successful processing."
             : "Original retained.",
           "sync-subtle",
@@ -688,6 +691,7 @@ async function renderJob(job) {
       content.append(confirm);
     }
     if (
+      !failedInputRemoved &&
       ([
         "needs_review",
         "failed",
