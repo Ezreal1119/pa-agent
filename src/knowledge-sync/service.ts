@@ -23,6 +23,7 @@ import {
   terminal,
   type Attempt,
   type Conversion,
+  type Decision,
   type Job,
   type Item,
   type Plan,
@@ -60,10 +61,11 @@ const currentAnswer = (item: Item): string => {
   }
   return text;
 };
-const retainsInput = (item: Item) => {
-  const evidence = item.plan?.decision.noChangeEvidence;
-  return evidence && "basis" in evidence && evidence.basis === "retain_current";
+const noChangeBasis = (decision?: Decision) => {
+  const evidence = decision?.noChangeEvidence;
+  return evidence && "basis" in evidence ? evidence.basis : undefined;
 };
+const retainsInput = (item: Item) => noChangeBasis(item.plan?.decision) === "retain_current";
 const failedPptx = (job: Job, item: Item) =>
   job.kind === "sync" && item.status === "failed" && Boolean(item.sourceHash) &&
   path.extname(item.name).toLowerCase() === ".pptx";
@@ -152,15 +154,20 @@ export class SyncService {
         null,
       );
       if (!job) continue;
+      const cleanup: Item[] = [];
       for (const item of job.items) {
         if (await this.publisher.committed(item.id)) {
+          const resumeCleanup = noChangeBasis(item.plan?.decision) === "equivalent" ||
+            item.plan?.decision.action === "update" && (item.status === "waiting_to_publish" || !job.finished);
           item.status = job.kind === "delete" ? "deleted" : item.plan?.decision.action === "no_change" ? "unchanged" : "published";
           item.stage = item.status === "unchanged" ? "Completed · no changes" : "Published";
           if (job.kind === "delete") job.confirmed = true;
-          else if (!item.sourceDeleted && !retainsInput(item))
-            item.cleanupError = item.status === "unchanged"
-              ? "No-change completion recovered. Retry input cleanup."
-              : "Publication recovered. Retry input cleanup.";
+          else if (!item.sourceDeleted && !retainsInput(item)) {
+            if (resumeCleanup) cleanup.push(item);
+            else item.cleanupError = item.status === "unchanged"
+                ? "No-change completion recovered. Retry input cleanup."
+                : "Publication recovered. Retry input cleanup.";
+          }
         } else if (!terminal(item.status)) {
           item.status = "interrupted";
           item.reason = "Service restarted. Re-Sync to continue.";
@@ -173,7 +180,9 @@ export class SyncService {
       }
       if (job.execution && !job.finished && ["interrupted", "failed", "stopped"].includes(job.status)) job.finished = new Date().toISOString();
       this.jobs.set(job.id, job);
-      await this.save(job);
+      if (cleanup.length) {
+        for (const item of cleanup) await this.clean(job, item);
+      } else await this.save(job);
       this.archive(job);
     }
     this.pruneTimer = setInterval(() => {
@@ -1059,6 +1068,13 @@ export class SyncService {
           item.verifiedAt = new Date().toISOString();
           await this.clean(job,item);continue;
         }
+        const validate = async (decision: Decision) => {
+          if (noChangeBasis(decision) === "equivalent" && (
+            item.visualResolutions?.some(resolution => resolution.action === "accept") ||
+            item.automaticOmissions?.some(omission => omission.decisions.some(entry => entry.kind === "local_gap"))
+          )) throw new PlanError(["Equivalent input cleanup requires complete source evidence. Use retain_current when a recognition gap remains."]);
+          await verifyRetirement(this.options.dataDir, base, decision);
+        };
         const result = await planner({
           base,
           markdown,
@@ -1085,7 +1101,7 @@ export class SyncService {
           wecom,
           visualGaps: item.automaticOmissions?.filter(o => o.policyVersion === 3)
             .map(o => ({ region: o.label, issues: o.issues })),
-          validate: decision => verifyRetirement(this.options.dataDir,base,decision),
+          validate,
         });
         if (
           job.kind === "sync" &&
@@ -1100,7 +1116,7 @@ export class SyncService {
             ],
             true,
           );
-        await verifyRetirement(this.options.dataDir,base,result.decision);
+        await validate(result.decision);
         item.reason = result.decision.reason;
         item.summary = result.decision.summary;
         item.plan = buildPlan(

@@ -554,7 +554,9 @@ export function createPlanner(options: {
             existingSource: Type.Optional(Type.String()),
             noChangeEvidence: Type.Optional(Type.Union([
               Type.Object({ existingHash: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-                basis: Type.Union([Type.Literal("identical"), Type.Literal("retain_current")]) }),
+                basis: Type.Union([Type.Literal("identical"), Type.Literal("equivalent"), Type.Literal("retain_current")], {
+                  description: "Use equivalent for the same document edition and product configuration when only presentation or wording changed. The original is removed after completion. Use retain_current for any actual or uncertain content or version differences.",
+                }) }),
               Type.Object({ existingHash: Type.String({ pattern: "^[a-f0-9]{64}$" }),
                 administratorInstruction: Type.String({ minLength: 1, maxLength: 16000 }) }),
             ])),

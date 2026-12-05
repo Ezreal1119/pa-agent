@@ -12,7 +12,7 @@ import {
   type Plan,
   type SourceMatch,
 } from "./core.js";
-import { buildAssociationPlan, managedSourceProducts } from "./associations.js";
+import { buildAssociationPlan, managedSourceProducts, sourceCoverage } from "./associations.js";
 const slots = new Set([
   "brochure",
   "specs",
@@ -205,9 +205,15 @@ export function buildPlan(
       if (evidence.basis === "identical") {
         const normalized = (text: string) => text.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").replace(/^\n+|\n+$/g, "");
         if (!markdown.trim() || normalized(markdown) !== normalized(existing))
-          throw new PlanError(["Converted and published Markdown differ. For equivalent facts, older versions or unresolved version order, use basis=retain_current with the comparison in versionEvidence; it preserves the input."]);
-      } else if (evidence.basis !== "retain_current" || !d.versionEvidence?.trim()) {
-        throw new PlanError(["Keeping the current source automatically requires a documented comparison in versionEvidence."]);
+          throw new PlanError(["Converted and published Markdown differ. Use equivalent only for a verified presentation-only difference; use retain_current for older versions or unresolved differences."]);
+      } else {
+        if (!["equivalent", "retain_current"].includes(evidence.basis) || !d.versionEvidence?.trim())
+          throw new PlanError(["Keeping the current source automatically requires a documented comparison in versionEvidence."]);
+        if (evidence.basis === "equivalent") {
+          const {coveredProducts} = sourceCoverage(base, source, d.products, {references, resolveHub});
+          if (!markdown.trim() || d.slot !== source.split("/")[1] || !d.products.length || d.products.some(product => !coveredProducts.includes(product)))
+            throw new PlanError(["Equivalent input cleanup requires a nonempty conversion and an existing source covering each product in the same document slot. Use retain_current if uncertain."]);
+        }
       }
     } else if (typeof evidence.administratorInstruction !== "string" || !evidence.administratorInstruction.trim() ||
         !feedback.includes(evidence.administratorInstruction)) {
@@ -542,8 +548,13 @@ export function buildPlan(
       if (newSource?.startsWith(`${product}/${slot}/`) && dirs.size > 1)
         fail(`Slot already occupied: ${product}/${slot}.`);
     }
-  const sharedImpacts=[...new Set(d.oldPaths.flatMap(old=>managedSourceProducts(base,old,{references,resolveHub})))];
-  const effectiveConfirmation=confirmationReason || (sharedImpacts.length>1 ? `Confirm shared source impact on all products: ${sharedImpacts.join(", ")}. Verify that each product's version remains correct.` : undefined);
+  const sharedImpacts = [...new Set(d.oldPaths.flatMap(old => managedSourceProducts(base, old, {references, resolveHub})))];
+  const sameSharedCoverage = d.action === "update" && !d.authorizedException && d.oldPaths.length === 1 &&
+    newSource?.startsWith("_shared/") && newSource.split("/")[1] === d.oldPaths[0]?.split("/")[1] &&
+    sharedImpacts.length === new Set(d.products).size && d.products.every(product => sharedImpacts.includes(product));
+  const effectiveConfirmation = confirmationReason || (sharedImpacts.length > 1 && !sameSharedCoverage
+    ? `Confirm shared source impact on all products: ${sharedImpacts.join(", ")}. Verify that each product's version remains correct.`
+    : undefined);
   const changes = [...new Set([...base.keys(), ...next.keys()])]
     .filter((p) => base.get(p) !== next.get(p))
     .map((p) => ({

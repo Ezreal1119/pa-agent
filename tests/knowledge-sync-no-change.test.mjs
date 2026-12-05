@@ -41,11 +41,17 @@ test('automatic no-change checks exact contents before treating an input as a du
   assert.equal(buildPlan(base, new Map(), duplicate, text.replaceAll('\n', '\r\n'), '').changes.length, 0);
   assert.throws(() => buildPlan(base, new Map(), duplicate, text.replace('Type-C', 'Type-A'), ''), /Markdown differ/);
   assert.throws(() => buildPlan(base, new Map(), { ...duplicate, noChangeEvidence: { ...duplicate.noChangeEvidence, basis: 'retain_current' }, versionEvidence: '' }, text, ''), /documented comparison/);
+  const equivalent = { ...duplicate, noChangeEvidence: { ...duplicate.noChangeEvidence, basis: 'equivalent' } };
+  const formatted = '# Cable accessories\n- Cable: USB Type-C.\n';
+  assert.equal(buildPlan(base, new Map(), equivalent, formatted, '').changes.length, 0);
+  assert.throws(() => buildPlan(base, new Map(), {...equivalent, products: ['Different model']}, formatted, ''), /existing source covering each product/);
+  assert.throws(() => buildPlan(base, new Map(), {...equivalent, slot: 'specs'}, formatted, ''), /same document slot/);
 });
 
-test('automatic duplicate records its check time and conflicting input remains available without a decision', async t => {
+test('automatic duplicate and equivalent inputs are removed, including after restart, while conflicts stay closed and available', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sync-autonomous-comparison-'));
   const conflict = text.replace('Type-C', 'Type-A');
+  const formatted = '# Cable accessories\n- Cable: USB Type-C.\n';
   const options = { dataDir: root, maxBytes: 1024 * 1024, timeoutMs: 30000,
     modelId: () => 'fixture', redact: error => error.message,
     converter: () => async file => {
@@ -53,8 +59,8 @@ test('automatic duplicate records its check time and conflicting input remains a
       return { markdown: bytes.toString(), sourceHash: hash(bytes), version: 8, coverage: [], visual: emptyUsage() };
     },
     planner: () => async input => ({ decision: decision({
-      noChangeEvidence: { existingHash: hash(text), basis: input.markdown === text ? 'identical' : 'retain_current' },
-      versionEvidence: 'Both editions have the same printed date; cable types differ.',
+      noChangeEvidence: { existingHash: hash(text), basis: input.markdown === text ? 'identical' : input.markdown === formatted ? 'equivalent' : 'retain_current' },
+      versionEvidence: input.markdown === conflict ? 'Same edition; cable types differ.' : 'Same edition; each existing specification is unchanged.',
     }), staged: new Map() }),
   };
   let service = new SyncService(options);
@@ -66,10 +72,21 @@ test('automatic duplicate records its check time and conflicting input remains a
   }
   await service.init();
   const duplicate = await service.upload('repeat.txt', (async function* () { yield Buffer.from(text); })());
+  const equivalent = await service.upload('formatted.txt', (async function* () { yield Buffer.from(formatted); })());
   const differing = await service.upload('different.txt', (async function* () { yield Buffer.from(conflict); })());
-  const job = await service.start([duplicate.id, differing.id]);
+  const job = await service.start([duplicate.id, equivalent.id, differing.id]);
   await service.waitFor(job.id);
+  const completed = await service.get(job.id);
+  const equivalentItem = completed.items.find(item => item.name === 'formatted.txt');
+  assert.equal(equivalentItem.status, 'unchanged');
+  assert.equal(equivalentItem.sourceDeleted, true);
+  assert.deepEqual((await service.incoming()).map(item => item.name), ['different.txt']);
   await service.close();
+  // The publication is durable, but the process stopped before it removed the original.
+  equivalentItem.status = 'waiting_to_publish';
+  equivalentItem.sourceDeleted = false;
+  await fs.writeFile(path.join(service.inbox, 'formatted.txt'), formatted);
+  await fs.writeFile(path.join(service.directory, 'jobs', job.id + '.json'), JSON.stringify(completed));
   service = new SyncService(options);
   await service.init();
   const report = await service.get(job.id);
@@ -78,6 +95,7 @@ test('automatic duplicate records its check time and conflicting input remains a
   assert.equal(compared.status, 'unchanged');
   assert.ok(Date.parse(compared.verifiedAt));
   assert.equal(compared.sourceDeleted, true);
+  assert.equal(report.items.find(item => item.name === 'formatted.txt').sourceDeleted, true);
   assert.equal(retained.status, 'unchanged');
   assert.equal(retained.cleanupError, undefined);
   assert.deepEqual((await service.incoming()).map(item => item.name), ['different.txt']);

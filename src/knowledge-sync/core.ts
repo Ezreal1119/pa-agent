@@ -268,7 +268,7 @@ export type Decision = {
   logEntry?: string;
   action: "add" | "update" | "review" | "delete" | "associate" | "no_change";
   noChangeEvidence?: { existingHash: string } & (
-    { basis: "identical" | "retain_current" } | { administratorInstruction: string }
+    { basis: "identical" | "equivalent" | "retain_current" } | { administratorInstruction: string }
   );
   newProductEvidence?: { product: string; quote: string }[];
   existingSource?: string;

@@ -37,13 +37,13 @@ function reply(res, tool, usage = { prompt_tokens: 10, completion_tokens: 5 }) {
   );
   res.end("data: [DONE]\n\n");
 }
-for (const automatic of [false, true]) test(`no-change finish requires full original reading (${automatic ? "automatic" : "administrator"})`, async t => {
+for (const mode of ["administrator", "identical", "equivalent"]) test(`no-change finish requires full original reading (${mode})`, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "sync-agent-no-change-"));
   const source = "RFG91/accessories/guide_202611041234/guide.md";
   const original = "# Current accessories\nVerified cable and battery specifications.";
   const feedback = "保留现有指南，不替换，不更新索引。";
   const decision = { action: "no_change", existingSource: source,
-    noChangeEvidence: { existingHash: hash(original), ...(automatic ? { basis: "identical" } : { administratorInstruction: feedback }) },
+    noChangeEvidence: { existingHash: hash(original), ...(mode === "administrator" ? { administratorInstruction: feedback } : { basis: mode }) },
     reason: "重复上传，管理员明确要求保留现有版本。", summary: "附件指南无需更新。",
     products: ["RFG91"], slot: "accessories", oldPaths: [], reviewedPaths: [],
     versionEvidence: "Same edition", authorizedException: false };
@@ -58,8 +58,9 @@ for (const automatic of [false, true]) test(`no-change finish requires full orig
   const result = await createPlanner({
     model: { apiKey: "fixture", modelId: "fixture", baseUrl: `http://127.0.0.1:${server.address().port}/v1`, contextWindow: 128000, maxTokens: 16384 },
     effort: "low", resourcesDir: path.resolve("resources"), workDir: root, maxCalls: 10, acquire: async () => () => {},
-  })({ base: new Map([[source, original]]), markdown: automatic ? original : "# Reuploaded accessories\nDifferent formatting, same specifications.",
-    prompt: "SYNC repeat.pdf", feedback: automatic ? "" : feedback, batch: [], deletions: [], timestamp: "202611100000",
+  })({ base: new Map([[source, original], ["product-knowledge-vault/products/RFG91.md", source]]),
+    markdown: mode === "identical" ? original : "# Reuploaded accessories\n- Verified cable and battery specifications.",
+    prompt: "SYNC repeat.pdf", feedback: mode === "administrator" ? feedback : "", batch: [], deletions: [], timestamp: "202611100000",
     signal: new AbortController().signal, usage: emptyUsage(), update: async () => {} });
   assert.equal(result.decision.action, "no_change"); assert.equal(result.staged.size, 0);
   assert(payloads.length > 1, "initial finish must be deferred until originals are supplied");

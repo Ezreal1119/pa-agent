@@ -493,7 +493,7 @@ test("association cannot rewrite facts, change identity, drop a member, create a
   );
 });
 
-test("later deletion of an association-managed source must review every associated product", async (t) => {
+test("shared-source deletion requires review and a same-scope revision can publish automatically", async (t) => {
   const f = await fixture(t),
     s = f.service,
     preview = await f.preview();
@@ -527,6 +527,20 @@ test("later deletion of an association-managed source must review every associat
     true,
   );
   assert.match(valid.confirmationReason, /all products/);
+  const newSource = "_shared/others/verified-release-notes_202611010000/changes.md";
+  const revisedPlan = buildPlan(base, new Map([
+    [hub, `# i9600\n${spec}\n${newSource}`],
+    [miniHub, `# i9600 Mini\n${miniSpec}\n${newSource}`],
+    [shared, `<!-- knowledge-sync:source-association:v1 -->\n${newSource}\n[[products/i9600]]\n[[products/i9600-Mini]]`],
+  ]), {
+    ...d,
+    action: "update",
+    products: ["i9600", "i9600 Mini"],
+    newPath: newSource,
+    versionEvidence: "Revision 4 expressly applies to the same i9600 and i9600 Mini configurations as revision 3.",
+  }, "# i9600 and i9600 Mini release notes\nFirmware revision 4.", "");
+  assert.equal(revisedPlan.confirmationReason, undefined);
+  assert.ok(revisedPlan.changes.some(change => change.path === newSource && change.after.includes("revision 4")));
   assert.deepEqual(
     await catalog(s.root),
     base,
