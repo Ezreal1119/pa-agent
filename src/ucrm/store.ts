@@ -153,7 +153,7 @@ export class Store {
       throw error;
     }
   }
-  modelIndex() {
+  modelIndex(detailed = 30) {
     // One compact line per internal model: how much of it exists, which scanners
     // and platforms it covers, and how much of it is customization.
     const rows = this.db.prepare(`SELECT model,
@@ -182,11 +182,17 @@ export class Store {
       if (level) entry.levels.add(level);
       map.set(model, entry);
     }
-    return [...map.values()].sort((a, b) => b.records - a.records || a.model.localeCompare(b.model)).map(entry => ({
-      model: entry.model, records: entry.records, standard: entry.standard, custom: entry.custom,
-      scanners: [...entry.scanners].slice(0, 4), platforms: [...entry.platforms].slice(0, 4),
-      levels: [...entry.levels].slice(0, 4),
-    }));
+    const all = [...map.values()].sort((a, b) => b.records - a.records || a.model.localeCompare(b.model));
+    return {
+      total: all.length,
+      detail: all.slice(0, detailed).map(entry => ({
+        model: entry.model, records: entry.records, standard: entry.standard, custom: entry.custom,
+        scanners: [...entry.scanners].slice(0, 3), platforms: [...entry.platforms].slice(0, 3),
+        levels: [...entry.levels].slice(0, 3),
+      })),
+      // Long tail stays visible by name only; fetch its detail on demand.
+      others: all.slice(detailed).map(entry => entry.model),
+    };
   }
   datasetProfile(name: string) {
     // Catalog bodies are already normalized catalog rows.
