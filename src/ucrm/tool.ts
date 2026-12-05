@@ -46,8 +46,8 @@ export const UCRM_INTERNAL_TOOLS = [
   {name: "get_ucrm_model_profile", label: "Read model profile", description: "Get standard combinations and representative custom configurations for an exact internal model."},
   {name: "search_ucrm_assemblies", label: "Search local UCRM records", description: "Filter, count, and group local product assembly records. Combine conditions on the same row."},
   {name: "verify_ucrm_assembly", label: "Verify in UCRM", description: "Check exact identifiers or a model's configurations against the live system. Pass a product code or material number when known."},
-  {name: "search_ucrm_catalog", label: "Search UCRM catalogs", description: "Search the local accessory or software catalog. Filter, count, group and paginate records."},
-  {name: "verify_ucrm_catalog", label: "Verify a UCRM catalog record", description: "Verify a specific accessory or software record through authorized UCRM access and record confirmed changes locally."},
+  {name: "search_ucrm_catalog", label: "Search UCRM catalogs", description: "Search the local accessory catalog (module parts) or software catalog (module software) by compatible model, product code, material number, name, status or pack type. Returns counts, groups and paginated rows."},
+  {name: "verify_ucrm_catalog", label: "Verify a UCRM catalog record", description: "Verify one accessory or software record against live UCRM by product code or material number, then record confirmed changes in the local snapshot."},
 ] as const;
 const compact = (row: Row) => ({
   id: row.ID, model: row.内部型号, productCode: row.产品编码, materialNo: row.料号,
@@ -82,7 +82,16 @@ export function startupProfile(file: string, identifiers: Pick<UcrmDelegation, "
 export function ucrmReadTools(database: string, client: Pick<UcrmClient, "query">, signal: AbortSignal, onCall: () => void,
   catalogClient?: Pick<UcrmCatalogClient, "lookup">) {
   const textResult = (value: unknown) => ({content: [{type: "text" as const, text: JSON.stringify(value)}], details: {}});
-  const catalogCriteria = {module: catalogModule, ...identifier, id: field, name: field, state: field, type: field};
+  const catalogCriteria = {
+    module: catalogModule,
+    model: described("适配型号 (parts) / 产品型号 (software), an internal model such as DT50 or SQ66. Broad match; local snapshot only."),
+    productCode: described("产品编码 (parts innerCode, software 产品编码). Exact. One of the two identifiers accepted for live verification."),
+    materialNo: described("料号 (parts material, software 料号). Exact. One of the two identifiers accepted for live verification."),
+    id: described("UCRM row id. Exact; local snapshot only."),
+    name: described("配件名称 (parts) / 软件名称 (software). Substring match; local snapshot only."),
+    state: described("配件状态 (parts), e.g. ENABLED. Exact; local snapshot only."),
+    type: described("parts: packType, the packaging language type (UROVO中文 / UROVO英文) — not a product category. software: usually empty. Exact; local snapshot only."),
+  };
   return [
     defineTool({
       ...UCRM_INTERNAL_TOOLS[0], parameters: Type.Object({model: Type.String({minLength: 1, maxLength: 100})}, {additionalProperties: false}),
@@ -145,8 +154,9 @@ export function ucrmReadTools(database: string, client: Pick<UcrmClient, "query"
     ...(catalogClient ? [
       defineTool({
         ...UCRM_INTERNAL_TOOLS[3], parameters: Type.Object({...catalogCriteria,
-          limit: Type.Optional(Type.Integer({minimum: 1, maximum: 30})), offset: Type.Optional(Type.Integer({minimum: 0})),
-          groupBy: Type.Optional(Type.Union([Type.Literal("model"), Type.Literal("state"), Type.Literal("type")])),
+          limit: Type.Optional(Type.Integer({minimum: 1, maximum: 30, description: "Rows to return, default 20."})),
+          offset: Type.Optional(Type.Integer({minimum: 0, description: "Pagination offset."})),
+          groupBy: Type.Optional(Type.Union([Type.Literal("model"), Type.Literal("state"), Type.Literal("type")], {description: "Also return counts grouped by this key."})),
         }, {additionalProperties: false}),
         async execute(_id, {module, limit, offset, groupBy, ...criteria}) {
           onCall();
