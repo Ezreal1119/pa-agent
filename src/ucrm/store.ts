@@ -153,6 +153,63 @@ export class Store {
       throw error;
     }
   }
+  modelIndex() {
+    // One compact line per internal model: how much of it exists, which scanners
+    // and platforms it covers, and how much of it is customization.
+    const rows = this.db.prepare(`SELECT model,
+        json_extract(body, '$."配置类型"') AS type,
+        json_extract(body, '$."配置特点"') AS feature,
+        json_extract(body, '$."基础配置"') AS base,
+        json_extract(body, '$."产品等级"') AS level
+      FROM records WHERE active=1`).all();
+    type Entry = {model: string; records: number; standard: number; custom: number;
+      scanners: Set<string>; platforms: Set<string>; levels: Set<string>};
+    const map = new Map<string, Entry>();
+    for (const row of rows) {
+      const model = String(row.model ?? "");
+      if (!model) continue;
+      const entry = map.get(model) ?? {model, records: 0, standard: 0, custom: 0,
+        scanners: new Set<string>(), platforms: new Set<string>(), levels: new Set<string>()};
+      entry.records++;
+      const type = String(row.type ?? "");
+      if (standardTypes.includes(type)) entry.standard++;
+      if (type === "定制") entry.custom++;
+      const scanner = scannerOf(String(row.feature ?? ""));
+      if (scanner) entry.scanners.add(scanner);
+      const platform = platformOf(String(row.base ?? ""));
+      if (platform) entry.platforms.add(platform);
+      const level = String(row.level ?? "").trim();
+      if (level) entry.levels.add(level);
+      map.set(model, entry);
+    }
+    return [...map.values()].sort((a, b) => b.records - a.records || a.model.localeCompare(b.model)).map(entry => ({
+      model: entry.model, records: entry.records, standard: entry.standard, custom: entry.custom,
+      scanners: [...entry.scanners].slice(0, 4), platforms: [...entry.platforms].slice(0, 4),
+      levels: [...entry.levels].slice(0, 4),
+    }));
+  }
+  datasetProfile(name: string) {
+    // Catalog bodies are already normalized catalog rows.
+    const rows = this.db.prepare("SELECT body FROM datasets WHERE name=?").all(name)
+      .map(row => JSON.parse(row.body as string) as Record<string, unknown>);
+    const count = (key: string) => {
+      const tally = new Map<string, number>();
+      for (const row of rows) {
+        const value = String(row[key] ?? "").trim();
+        if (value) tally.set(value, (tally.get(value) ?? 0) + 1);
+      }
+      return [...tally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([value, n]) => ({value, count: n}));
+    };
+    const prices = rows.map(row => Number(row.listPrice)).filter(value => Number.isFinite(value) && value > 0);
+    return {
+      count: rows.length,
+      models: count("model"),
+      types: count("type"),
+      states: count("state"),
+      priceRange: prices.length ? [Math.min(...prices), Math.max(...prices)] : [],
+      missingPrice: rows.filter(row => !String(row.listPrice ?? "").trim()).length,
+    };
+  }
   close() { this.db.close(); }
   meta(key: string): string | undefined {
     return this.db.prepare("SELECT value FROM metadata WHERE key=?").get(key)?.value as string | undefined;
@@ -249,6 +306,18 @@ export class Store {
     }
   }
 }
+const scannerOf = (feature: string) => {
+  const match = /带[:：]\s*([^/]+)/.exec(feature);
+  return (match?.[1] ?? "").trim().slice(0, 28);
+};
+const platformOf = (base: string) => {
+  const android = /安卓(\d+)/.exec(base)?.[1];
+  const ram = /RAM:(\d+)GB/.exec(base)?.[1];
+  const rom = /ROM:(\d+)GB/.exec(base)?.[1];
+  if (!android && !ram && !rom) return "";
+  return [android ? "A" + android : "", ram && rom ? ram + "+" + rom : ""].filter(Boolean).join("·");
+};
+
 export function inStore<T>(file: string, work: (store: Store) => T, writable = false) {
   const store = new Store(file, writable);
   try { return work(store); } finally { store.close(); }

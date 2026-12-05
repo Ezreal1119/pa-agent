@@ -61,7 +61,7 @@ export function startupProfile(file: string, identifiers: Pick<UcrmDelegation, "
   if (module === "parts" || module === "software") {
     const criteria = {model, productCode, materialNo};
     return (model || productCode || materialNo) ? searchCatalog(file, module, criteria, 8)
-      : inStore(file, store => ({module, ...catalogSummary(store, module)}));
+      : inStore(file, store => ({module, ...catalogSummary(store, module), profile: store.datasetProfile(module)}));
   }
   return inStore(file, store => {
     const overview = store.overview();
@@ -69,6 +69,7 @@ export function startupProfile(file: string, identifiers: Pick<UcrmDelegation, "
     const models = model ? [model] : hit?.rows.length ? [...new Set(hit.rows.map(row => row.内部型号))].slice(0, 2) : store.mentionedModels(question);
     return {
       overview, catalogs: Object.fromEntries(CATALOGS.map(name => [name, catalogSummary(store, name)])),
+      modelIndex: store.modelIndex(),
       identifiedRows: hit?.rows.map(compact),
       profiles: models.map(target => {
         const profile = store.profile(target);
