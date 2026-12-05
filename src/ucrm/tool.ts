@@ -27,7 +27,8 @@ const filters = {
   adapter: described("适配器规格 (adapter specification): 中规, 欧规, 英规, 美规 and similar. Accepts the label or the UCRM code."),
   custom: described("定制描述 (customization note): e.g. \"在 DT66-A2 基础上增加腕带\". Substring match. Local snapshot only."),
 };
-const catalogModule = Type.Union([Type.Literal("parts"), Type.Literal("software")]);
+const catalogModule = Type.Union([Type.Literal("parts"), Type.Literal("software")],
+  {description: "parts = 配件列表 (accessory catalog), software = 软件列表 (software catalog)."});
 const delegation = Type.Object({...delegationSchema.properties, ...identifier,
   module: Type.Optional(Type.Union([Type.Literal("assembly"), Type.Literal("parts"), Type.Literal("software")]))}, {additionalProperties: false});
 export type UcrmDelegation = Static<typeof delegation>;
