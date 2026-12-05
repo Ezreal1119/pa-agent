@@ -17,6 +17,13 @@ import urllib.request
 FIELDS = ("ID", "SKU", "产品编码", "产品状态", "退回原因", "配置特点", "内部型号",
           "基础配置", "配置类型", "是否主推", "定制描述", "适配器", "料号",
           "包规", "配件", "产品等级", "更新时间")
+# UCRM filters 适配器规格 by coded value, not by label, so a label sent as-is
+# silently matches nothing. Translate the labels users actually say.
+ADAPTER_MODELS = {
+    "中规": "1", "欧规": "2", "英规": "30", "美规": "40", "-": "50",
+    "灵活脚适配器": "60", "客供": "61", "韩规适配器（KC认证）": "70",
+    "阿根廷规": "80", "12V 2A": "90", "印度规": "0A", "巴西规": "100", "日规": "110",
+}
 FILTERS = {"model": "innerType", "productCode": "innerCode", "materialNo": "materielNo",
            "since": "updateDateStart", "feature": "specialConfigName",
            "base": "baseConfigName", "adapter": "adapterModel"}
@@ -333,6 +340,9 @@ class Client:
 
     def query(self, args, max_pages):
         filters = {FILTERS[key]: value for key, value in args.items() if key in FILTERS and value}
+        adapter = filters.get("adapterModel")
+        if isinstance(adapter, str):
+            filters["adapterModel"] = ADAPTER_MODELS.get(adapter.strip(), adapter.strip())
         current = self.session()
         expected = None
         records = []

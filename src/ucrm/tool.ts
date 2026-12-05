@@ -14,8 +14,19 @@ export const UCRM_DELEGATION_TOOL = {
   description: "Search product assembly records and configuration combinations. Supports internal model, product code, material number, approval status and customization, with live verification for specific records. Also queries UCRM accessory and software catalogs by model, code, material number and name, with catalog pricing and authorized per-record verification.",
 };
 const field = Type.Optional(Type.String({minLength: 1, maxLength: 300}));
+const described = (description: string) => Type.Optional(Type.String({minLength: 1, maxLength: 300, description}));
 const identifier = {model: field, productCode: field, materialNo: field};
-const filters = { ...identifier, type: field, state: field, feature: field, base: field, adapter: field, custom: field };
+const filters = {
+  model: described("内部型号 (internal model): the short SQ-style code, e.g. SQ66, SQ66V, SQ53ST. Broad match — several rows per model."),
+  productCode: described("产品编码 (product code): exact, identifies one configuration. Use when the user names a specific code."),
+  materialNo: described("料号 (material number): exact, identifies one configuration. Use when the user asks about a material number."),
+  type: described("配置类型 (configuration type): 通用型, 项目型, 项目型-T, 定制. Local snapshot only."),
+  state: described("产品状态 (approval state): e.g. 已审核, 已提交, 未提交, 退回. Local snapshot only."),
+  feature: described("配置特点 (configuration feature): in practice the scanner head and its combination, e.g. HS7, N6803, SE2030S. Substring match."),
+  base: described("基础配置 (base configuration): platform, CPU, memory, screen, battery, radio bands. Substring match."),
+  adapter: described("适配器规格 (adapter specification): 中规, 欧规, 英规, 美规 and similar. Accepts the label or the UCRM code."),
+  custom: described("定制描述 (customization note): e.g. \"在 DT66-A2 基础上增加腕带\". Substring match. Local snapshot only."),
+};
 const catalogModule = Type.Union([Type.Literal("parts"), Type.Literal("software")]);
 const delegation = Type.Object({...delegationSchema.properties, ...identifier,
   module: Type.Optional(Type.Union([Type.Literal("assembly"), Type.Literal("parts"), Type.Literal("software")]))}, {additionalProperties: false});
