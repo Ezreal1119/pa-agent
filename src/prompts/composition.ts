@@ -1,6 +1,7 @@
 import { createOnesTool, ONES_GUIDANCE } from "../ones-agent/tool.js";
 import { makeUcrmDelegation, UCRM_GUIDANCE } from "../ucrm/tool.js";
 import { createWindowsToolsDelegationTool, WINDOWS_TOOLS_GUIDANCE } from "../windows-tools/tool.js";
+import { SUB_AGENT_DETAIL_GUIDANCE } from "../sub-agents/delegation.js";
 import path from "node:path";
 import {
   DefaultResourceLoader,
@@ -41,6 +42,7 @@ export function capabilityGuidance(config: AgentConfig, textOnly: boolean) {
     ...(config.ones.enabled ? [ONES_GUIDANCE] : []),
     ...(config.windowsTools.enabled ? [WINDOWS_TOOLS_GUIDANCE] : []),
     ...(config.ucrm.enabled ? [UCRM_GUIDANCE] : []),
+    ...(config.ones.enabled || config.windowsTools.enabled || config.ucrm.enabled ? [SUB_AGENT_DETAIL_GUIDANCE] : []),
     ...(textOnly
       ? [
           "This is a text-only MCP / HTTP API product expert session. Enterprise Memory and all knowledge are read-only. No memory mutation, binary-document/image processing, upload, file creation, or arbitrary command execution is available. Never claim to have changed memories or produced attachments.",

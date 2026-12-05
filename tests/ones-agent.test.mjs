@@ -7,7 +7,7 @@ import {onesConfig,ONES_READ_TOOLS} from '../dist/ones-agent/config.js';
 import {OnesMcp} from '../dist/ones-agent/mcp.js';
 import {recordOnesResult,splitAgentUsage} from '../dist/ones-agent/metrics.js';
 import {getToolRuns} from '../dist/web/tool-calls.js';
-import {onesFixture,delegation,defaultModel,streamReply,isChild,isSummary,lastUser,currentTools,until} from './ones-fixtures.mjs';
+import {onesFixture,delegation,defaultModel,streamReply,isChild,isSummary,lastUser,currentTools,system,until} from './ones-fixtures.mjs';
 
 const childRequests=f=>f.requests.filter(isChild);
 const run=(f,s,question='SQ29M',signal)=>f.runtime.ones.run(s.sessionId,question,delegation,signal);
@@ -56,6 +56,31 @@ test('the main Agent delegates through one tool, backend binds the exact origina
  assert.equal(s.messages.findLast(m=>m.role==='assistant').content[0].text,'主 Agent 已整合 ONES 查询结果。');
  const call=[...getToolRuns(s).values()].at(-1).calls.find(c=>c.name==='ask_ones_agent');assert.equal(call.result.details.onesTask.status,'completed');assert.deepEqual(call.arguments.corrections,delegation.corrections);
  const receipt=s.sessionManager.getBranch().find(e=>e.type==='custom'&&e.customType==='ones-delegation-v1');assert.ok(receipt);
+});
+
+test('delegation opts into detailed results per task and accepts summaries above the soft target', async t => {
+ const f = await onesFixture(t), session = await f.create(false);
+ const answer = '已核验的关键结论。'.repeat(250);
+ f.setModel((body, res) => {
+  if (isChild(body)) return streamReply(res, {tool:{name:'finish_ones_task',args:{
+   status:'completed',answer,sources:[],unknowns:[],questions:[],
+  }}});
+  if (currentTools(body).length) return streamReply(res, {text:'已整合查询结果。'});
+  const args = lastUser(body).content === '逐条给明细' ? {...delegation,detail_level:'detailed'} : delegation;
+  return streamReply(res, {tool:{name:'ask_ones_agent',args}});
+ });
+ for (const question of ['查结论','逐条给明细']) {
+  await session.prompt(question);
+  const call = [...getToolRuns(session).values()].at(-1).calls.find(item => item.name === 'ask_ones_agent');
+  assert.equal(call.result.details.onesTask.status,'completed');
+  assert.equal(JSON.parse(call.result.content[0].text).answer,answer);
+  assert.equal(call.result.details.onesTask.usage.requests,1);
+ }
+ const [summary, detailed] = childRequests(f);
+ assert.match(system(summary),/1,000–2,000 characters/);
+ assert.match(system(detailed),/Detailed result for this task/);
+ assert.doesNotMatch(system(detailed),/1,000–2,000 characters/);
+ assert.match(system(f.requests[0]),/detail_level=detailed/);
 });
 
 test('oversized delegation is rejected without opening MCP or silently clipping corrections',async t=>{

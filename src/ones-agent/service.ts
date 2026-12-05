@@ -1,5 +1,6 @@
 import { SubAgentTasks, validParentId, type TaskContext } from "../sub-agents/tasks.js";
 import { runChildModel } from "../sub-agents/model.js";
+import { delegatedResultGuidance } from "../sub-agents/delegation.js";
 import { recoverOnesTasks, ONES_USAGE, type ParentBinding, type TaskRecord } from "./store.js";
 import { MemoryStore, compileSubAgentMemoryContext } from "../memory/index.js";
 import fs from "node:fs/promises";
@@ -79,7 +80,8 @@ export class OnesAgentService {
       if (saved[0]) await safePath(sessionsDir, path.basename(saved[0].path));
       const manager = saved[0] ? SessionManager.open(saved[0].path, sessionsDir, this.agent.cwd) : SessionManager.create(this.agent.cwd, sessionsDir);
       const settingsManager = SettingsManager.inMemory({compaction: {enabled: false}, retry: {enabled: false}, httpIdleTimeoutMs: this.config.timeoutMs});
-      const loader = new DefaultResourceLoader({cwd: this.agent.cwd, agentDir: directory, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true, systemPrompt: this.config.prompt});
+      const systemPrompt = `${this.config.prompt}\n\n${delegatedResultGuidance(delegation.detail_level)}`;
+      const loader = new DefaultResourceLoader({cwd: this.agent.cwd, agentDir: directory, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true, systemPrompt});
       await loader.reload();
       const observed: string[] = [];
       let answer: OnesAnswer | undefined;
@@ -148,7 +150,7 @@ export class OnesAgentService {
         beforeRequest: () => {
           ensure();
           if (result.usage.requests >= this.config.maxModelRequests) throw new Error("ONES 模型请求预算已用尽。");
-          compactor.observe(this.config.prompt, tools.map(t => ({name: t.name, description: t.description, parameters: t.parameters})));
+          compactor.observe(systemPrompt, tools.map(t => ({name: t.name, description: t.description, parameters: t.parameters})));
           compactor.assertCapacity();
         },
         checkpoint: () => manager.appendCustomEntry(ONES_USAGE, {taskId, usage: structuredClone(result.usage), toolCalls: result.toolCalls}),

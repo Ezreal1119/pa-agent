@@ -87,6 +87,7 @@ test('Windows Tools starts from the Sub-Agents switch and diagnoses from its own
  assert.equal(done.run.usage.requests, childResults.length + mainResults.length);
  assert.deepEqual(childResults[0].tools.map(tool => tool.function.name).sort(), ['find','grep','ls','read']);
  assert.equal(JSON.parse(lastUser(childResults[0]).content).question, issue);
+ assert.match(system(childResults[0]), /1,000–2,000 characters/);
  assert.doesNotMatch(system(childResults[0]), /BUSINESS_PRIVATE_MEMORY|BUSINESS_PRIVATE_KNOWLEDGE/);
  const finalChildTools = currentTools(childResults.at(-1));
  assert.match(finalChildTools[0].content, /PCTool\/README\.md:2:WINDOWS_FIXTURE_MESSAGE/);
@@ -151,7 +152,7 @@ test('Windows Tools searches a delegated GB18030 WeCom log by ID and cannot read
  const unbound = await api.upload(id, filename, Buffer.from('UNBOUND_FIXTURE_DATA\n'));
  const foreign = await api.upload(other, filename, Buffer.from('FOREIGN_FIXTURE_DATA\n'));
  const issue = 'What error is in this PCTool log?';
- const delegation = {task:issue, background:'', confirmedFacts:[], corrections:[], constraints:[], unresolvedQuestions:[]};
+ const delegation = {task:issue, background:'', confirmedFacts:[], corrections:[], constraints:[], unresolvedQuestions:[], detail_level:'detailed'};
  const alias = `attachment:${selected.id}`;
  const diagnostic = 'PCTool.log records a startup error.';
  let childFirst, childFinal, mainFirst, mainFinal;
@@ -187,6 +188,7 @@ test('Windows Tools searches a delegated GB18030 WeCom log by ID and cannot read
   assert.ok(!JSON.stringify(mainFirst.messages).includes('PCTOOL_FIXTURE_ERROR'));
   assert.ok(mainFirst.tools.find(t => t.function.name === 'ask_windows_tools_agent').function.parameters.properties.attachment_ids);
   assert.deepEqual(JSON.parse(lastUser(childFirst).content).attachments, [{path:alias, name:filename, bytes:log.length}]);
+  assert.match(system(childFirst), /Detailed result for this task/);
   assert.ok(!JSON.stringify(childFirst.messages).includes(selected.path));
   const childReads = currentTools(childFinal);
   assert.match(childReads[0].content, /1241:PCTOOL_FIXTURE_ERROR 错误 at startup/);
@@ -477,6 +479,7 @@ test('UCRM uses the existing switch, delegates on WeCom and API, and sends only 
  assert.equal(done.run.agentUsage.ucrm.requests, 2);
  const first = JSON.parse(lastUser(children[0]).content);
  assert.equal(first.question, issue);
+ assert.match(system(children[0]), /1,000–2,000 characters/);
  assert.equal(first.localStartup.profiles[0].standard[0].productCode, 'FIXTURE_READY');
  assert.deepEqual(children[0].tools.map(tool => tool.function.name).sort(), [
   'get_ucrm_model_profile','search_ucrm_assemblies','search_ucrm_catalog','verify_ucrm_assembly','verify_ucrm_catalog',
@@ -516,12 +519,13 @@ test('UCRM supervisor routes a catalog query to the specialist with the relevant
  await f.restart();
  assert.equal((await f.admin('/api/sub-agents/ucrm', 'PUT', {enabled:true})).status, 200);
  const query = 'SQ66 有哪些配件？';
- const delegated = {task:query, module:'parts', model:'SQ66', background:'', confirmedFacts:[], corrections:[], constraints:[], unresolvedQuestions:[]};
+ const delegated = {task:query, module:'parts', model:'SQ66', background:'', confirmedFacts:[], corrections:[], constraints:[], unresolvedQuestions:[], detail_level:'detailed'};
  const observed = [];
  f.setModel((body, res) => {
   const results = currentTools(body);
   if (system(body).includes('You are the UCRM product assembly specialist')) {
    if (!results.length) {
+    assert.match(system(body), /Detailed result for this task/);
     observed.push(JSON.parse(lastUser(body).content));
     return streamReply(res, {tool:{name:'search_ucrm_catalog', args:{module:'parts', model:'SQ66'}}});
    }

@@ -3,7 +3,7 @@ import {
   type AgentSession, type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentConfig } from "../config.js";
-import type { Delegation } from "../sub-agents/delegation.js";
+import { delegatedResultGuidance, type Delegation } from "../sub-agents/delegation.js";
 import { SubAgentTasks, type ParentBinding } from "../sub-agents/tasks.js";
 import { runChildModel } from "../sub-agents/model.js";
 import { installToolBudget } from "../agent/tool-budget.js";
@@ -32,7 +32,8 @@ export class WindowsToolsService {
         if (!model) throw new Error("Windows Tools model is unavailable.");
         const settingsManager = SettingsManager.inMemory({compaction: {enabled: false}, retry: {enabled: false}, httpIdleTimeoutMs: settings.timeoutMs});
         const loader = new DefaultResourceLoader({
-          cwd: root, agentDir: this.config.agentDir, settingsManager, systemPrompt: settings.prompt,
+          cwd: root, agentDir: this.config.agentDir, settingsManager,
+          systemPrompt: `${settings.prompt}\n\n${delegatedResultGuidance(input.detail_level)}`,
           noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
         });
         await loader.reload();

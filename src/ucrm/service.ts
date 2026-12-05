@@ -2,6 +2,7 @@ import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsMana
 import type { AgentConfig } from "../config.js";
 import { installToolBudget } from "../agent/tool-budget.js";
 import { runChildModel } from "../sub-agents/model.js";
+import { delegatedResultGuidance } from "../sub-agents/delegation.js";
 import { SubAgentTasks, type ParentBinding } from "../sub-agents/tasks.js";
 import { UcrmCatalogClient } from "./catalog-client.js";
 import { UcrmClient } from "./client.js";
@@ -35,7 +36,8 @@ export class UcrmAgentService {
         const cwd = settings.directory;
         const agentDir = this.config.agentDir;
         const resourceLoader = new DefaultResourceLoader({
-          cwd, agentDir, settingsManager, systemPrompt: settings.prompt, noExtensions: true,
+          cwd, agentDir, settingsManager, noExtensions: true,
+          systemPrompt: `${settings.prompt}\n\n${delegatedResultGuidance(input.detail_level)}`,
           noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
         });
         await resourceLoader.reload();
