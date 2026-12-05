@@ -29,4 +29,4 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/opt/ProductExpertCloud/.data/ucrm
+ReadWritePaths=/opt/ProductExpertCloud/.data
