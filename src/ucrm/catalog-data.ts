@@ -20,6 +20,9 @@ const normalized = (input: string) => input.trim().toUpperCase();
 
 export function catalogRow(name: Catalog, raw: Record<string, unknown>, id = scalar(raw.id ?? raw.ID)): CatalogRow {
   const part = name === "parts";
+  // UCRM headers carry stray spaces ("List Price (人民币)"), so keep a space-free index too.
+  const tight: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) tight[String(key).replace(/\s+/g, "")] = value;
   const date = scalar(raw.updatedAt ?? raw.updateDate ?? raw.updateDateStr ?? raw["更新时间"]);
   return {
     id,
@@ -31,7 +34,7 @@ export function catalogRow(name: Catalog, raw: Record<string, unknown>, id = sca
     state: scalar(raw.state ?? raw.status ?? raw["配件状态"]),
     type: scalar(raw.type ?? raw.packType ?? raw["类型"]),
     moq: scalar(raw.moq ?? raw.MOQ),
-    listPrice: scalar(raw.listPrice ?? raw["List Price(人民币)"] ?? raw["ListPrice(人民币)"] ?? raw["ListPrice"] ?? raw["目录价"]),
+    listPrice: scalar(raw.listPrice ?? tight["ListPrice(人民币)"] ?? tight["ListPrice"] ?? raw["目录价"]),
     ordinaryPrice: part ? scalar(raw.ordinaryPrice) : "",
     agentPrice: part ? scalar(raw.agentPrice) : "",
     updatedAt: /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/.test(date) ? date.replace("T", " ") : "",
