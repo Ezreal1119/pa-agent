@@ -3,6 +3,7 @@ import path from "node:path";
 import { validatedRows } from "./store.js";
 
 export type OnlineRequest = { model?: string; productCode?: string; materialNo?: string; since?: string; feature?: string; base?: string; adapter?: string };
+export type Dataset = {total: number; rows: {id: string; body: Record<string, unknown>}[]};
 export type UcrmConnection = { baseUrl?: string; user?: string; password?: string; tenant?: string; privateHttp?: boolean; python?: string };
 export const ucrmConnection = (env: NodeJS.ProcessEnv = process.env): UcrmConnection => ({
   baseUrl: env.UCRM_BASE_URL, user: env.UCRM_USER, password: env.UCRM_PASS, tenant: env.UCRM_TENANT,
@@ -57,5 +58,11 @@ export class UcrmClient {
         typeof page.complete !== "boolean" || page.complete !== (page.total === rows.length))
       throw new Error("UCRM results did not match the reported total.");
     return {total: page.total as number, complete: page.complete as boolean, rows};
+  }
+  async parts(signal: AbortSignal) {
+    return (await this.read("parts", this.stateDir, null, signal)) as Dataset;
+  }
+  async software(signal: AbortSignal) {
+    return (await this.read("software", this.stateDir, null, signal)) as Dataset;
   }
 }

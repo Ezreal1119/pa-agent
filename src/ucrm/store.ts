@@ -92,7 +92,27 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_code ON records(code, active);
       CREATE INDEX IF NOT EXISTS records_material ON records(material, active);
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS datasets (
+        name TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, observed TEXT NOT NULL,
+        PRIMARY KEY (name, id)
+      );
     `);
+  }
+  replaceDataset(name: string, rows: {id: string; body: unknown}[], observed: string) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("DELETE FROM datasets WHERE name=?").run(name);
+      const insert = this.db.prepare("INSERT OR REPLACE INTO datasets VALUES (?,?,?,?)");
+      for (const row of rows) insert.run(name, row.id, JSON.stringify(row.body), observed);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return rows.length;
+  }
+  datasetCount(name: string) {
+    return Number(this.db.prepare("SELECT COUNT(*) AS count FROM datasets WHERE name=?").get(name)?.count ?? 0);
   }
   close() { this.db.close(); }
   meta(key: string): string | undefined {

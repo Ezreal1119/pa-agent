@@ -89,6 +89,65 @@ class AssemblyPage(HTMLParser):
         raise ReadError("invalid-page")
 
 
+class TablePage(HTMLParser):
+    """Collect the header names and rows of the first well-formed table."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables = []
+        self.table = None
+        self.row = None
+        self.cell = None
+        self.text = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            self.table = []
+        elif self.table is not None and tag == "tr":
+            self.row = ["", []]
+        elif self.row is not None and tag in ("th", "td"):
+            self.cell = [tag, []]
+        if self.row is not None:
+            row_id = dict(attrs).get("ids")
+            if row_id:
+                self.row[0] = row_id
+
+    def handle_data(self, data):
+        self.text.append(data)
+        if self.cell is not None:
+            self.cell[1].append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("th", "td") and self.cell is not None:
+            self.row[1].append((self.cell[0], " ".join(" ".join(self.cell[1]).split())))
+            self.cell = None
+        elif tag == "tr" and self.row is not None:
+            self.table.append(self.row)
+            self.row = None
+        elif tag == "table" and self.table is not None:
+            self.tables.append(self.table)
+            self.table = None
+
+    def result(self):
+        totals = {int(value.replace(",", "")) for value in
+                  re.findall(r"共\s*([\d,]+)\s*条", " ".join(self.text))}
+        if len(totals) != 1:
+            raise ReadError("invalid-page")
+        for table in self.tables:
+            headers = next((cells for _, cells in table if cells and all(tag == "th" for tag, _ in cells)), [])
+            names = [value for _, value in headers]
+            if len([name for name in names if name]) < 5:
+                continue
+            rows = []
+            for row_id, cells in table:
+                if not cells or cells[0][0] == "th" or len(cells) != len(headers):
+                    continue
+                body = {names[index]: cells[index][1] for index in range(len(cells)) if names[index]}
+                rows.append((row_id, body))
+            return totals.pop(), rows
+        raise ReadError("invalid-page")
+
+
 class Client:
     def __init__(self, state):
         self.base = os.environ.get("UCRM_BASE_URL", "").rstrip("/")
@@ -180,6 +239,18 @@ class Client:
             staged.replace(jar.filename)
             return opener, identity
 
+    def post_json(self, opener, route, payload):
+        """POST a JSON body, the way the配件列表 page calls its own API."""
+        request = urllib.request.Request(
+            f"{self.base}/{route}", data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest",
+                     "Accept": "application/json", "Referer": self.base + "/login"}, method="POST")
+        try:
+            with opener.open(request, timeout=60) as response:
+                return response.status, response.read(32 * 1024 * 1024).decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            return error.code, ""
+
     def page(self, current, filters, number):
         data = {"pageNo": number, "pageSize": 50, "ids": "", "orderBy": "", **filters}
         for attempt in range(3):
@@ -200,6 +271,65 @@ class Client:
             if attempt < 2:
                 time.sleep(0.5 * (attempt + 1))
         raise ReadError("network")
+
+    def parts(self, max_pages=50):
+        """Read the 配件列表 dataset (JSON API, 100 rows per page)."""
+        current = self.session()
+        rows, seen, total = [], set(), None
+        for number in range(1, max_pages + 1):
+            route = f"base/part/listData/100/{number}"
+            code, text = self.post_json(current[0], route, {})
+            if 300 <= code < 400:
+                current = self.session(rejected=current[1])
+                code, text = self.post_json(current[0], route, {})
+            if code != 200:
+                raise ReadError("auth-required" if code in (401, 403) else "invalid-page")
+            data = (json.loads(text).get("data") or {})
+            items = data.get("list") or []
+            if total is None:
+                total = int(data.get("count") or 0)
+            for item in items:
+                row_id = str(item.get("id") or "")
+                if not row_id or row_id in seen:
+                    continue
+                seen.add(row_id)
+                rows.append({"id": row_id, "body": item})
+            if not items or len(rows) >= total:
+                break
+            time.sleep(1.2)
+        if total is None or len(rows) != total:
+            raise ReadError("incomplete")
+        return {"total": total, "rows": rows}
+
+    def software(self, max_pages=50):
+        """Read the 软件列表 dataset (server-rendered HTML, form pagination)."""
+        current = self.session()
+        rows, seen, total = [], set(), None
+        for number in range(1, max_pages + 1):
+            data = {"pageNo": number, "pageSize": 50, "ids": "", "orderBy": ""}
+            code, _, text = self.request(current[0], "product/config/showSoftwareInfo", data)
+            if 300 <= code < 400:
+                current = self.session(rejected=current[1])
+                code, _, text = self.request(current[0], "product/config/showSoftwareInfo", data)
+            if code != 200:
+                raise ReadError("invalid-page")
+            page = TablePage()
+            page.feed(text)
+            count, items = page.result()
+            if total is None:
+                total = count
+            for row_id, body in items:
+                key = row_id or (body.get("产品编码", "") + "|" + body.get("料号", ""))
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                rows.append({"id": key, "body": body})
+            if len(rows) >= total:
+                break
+            time.sleep(1.2)
+        if total is None or len(rows) != total:
+            raise ReadError("incomplete")
+        return {"total": total, "rows": rows}
 
     def query(self, args, max_pages):
         filters = {FILTERS[key]: value for key, value in args.items() if key in FILTERS and value}
@@ -234,6 +364,10 @@ def main():
             if not set(FIELDS).issubset(reader.fieldnames or []):
                 raise ReadError("invalid-csv")
             return {"rows": list(reader)}
+    if sys.argv[1] == "parts":
+        return Client(sys.argv[2]).parts()
+    if sys.argv[1] == "software":
+        return Client(sys.argv[2]).software()
     if sys.argv[1] != "query":
         raise ReadError("invalid-command")
     request = json.load(sys.stdin)
