@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily UCRM assembly synchronization at 05:00 Beijing time
+
+[Timer]
+OnCalendar=*-*-* 05:00:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -31,6 +31,7 @@ export interface RunMetric {
   onesTasks?: TaskReceipt[];
   memoryTasks?: TaskReceipt[];
   windowsToolsTasks?: TaskReceipt[];
+  ucrmTasks?: TaskReceipt[];
 }
 
 /** Custom entries persist in the SDK log but are excluded from model context. */

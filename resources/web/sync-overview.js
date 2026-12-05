@@ -9,7 +9,7 @@
   const date = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Shanghai', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   });
-  const labels = { sync: 'Knowledge Auto-sync', wecom: 'WeCom imports', sftp: 'SFTP imports', library: 'Library imports' };
+  const labels = { sync: 'Knowledge Auto-sync', wecom: 'WeCom imports', sftp: 'SFTP imports', library: 'Library imports', ucrm: 'UCRM Sync' };
   const resultLabels = {
     running: ['Running', 'running'], stopping: ['Stopping', 'running'],
     failed: ['Failed', 'error'], interrupted: ['Interrupted', 'error'], stopped: ['Stopped', 'neutral'],
@@ -18,7 +18,7 @@
     skipped_busy: ['Skipped · busy', 'warning'],
   };
   const counters = {
-    published: 'published', delivered: 'imported', downloaded: 'downloaded', unchanged: 'unchanged',
+    added: 'added', updated: 'updated', inactive: 'inactive', published: 'published', delivered: 'imported', downloaded: 'downloaded', unchanged: 'unchanged',
     failed: 'failed', needs_review: 'for review', awaiting_confirmation: 'awaiting confirmation',
     not_attempted: 'not attempted', interrupted: 'interrupted', stopped: 'stopped', duplicate: 'duplicates', skipped: 'skipped',
   };
@@ -49,7 +49,8 @@
       link.href = '/synchronize?tab=reports';
       if (/^[a-f0-9-]{36}$/.test(task.reportId ?? '')) link.hash = task.reportId;
     } else link.href = `/synchronize?tab=imports&source=${task.source}`;
-    intro.append(title, link);
+    intro.append(title);
+    if (task.source !== 'ucrm') intro.append(link);
     card.append(intro);
 
     const run = task.lastRun;
@@ -68,10 +69,15 @@
     if (numbers.length) card.append(element('p', numbers.join(' · '), 'sync-overview-counts'));
 
     const times = element('dl', undefined, 'sync-overview-times');
-    if (run) timeRow(times, run.finished ? task.source === 'sync' ? 'Last scheduled run' : 'Last import' : 'Started', run.finished || run.started);
+    if (run) {
+      const label = !run.finished ? 'Started' : task.source === 'ucrm' && task.lastFinished === run.finished
+        ? 'Last Sync' : ['sync', 'ucrm'].includes(task.source) ? 'Last scheduled run' : 'Last import';
+      timeRow(times, label, run.finished || run.started);
+    }
     if (task.lastFinished && task.lastFinished !== run?.finished) timeRow(times, 'Last Sync', task.lastFinished);
     if (task.timer?.active && task.timer.next) timeRow(times, 'Next run', task.timer.next);
     if (times.children.length) card.append(times);
+    if (task.source === 'ucrm' && run?.error) card.append(element('p', run.error, 'sync-overview-status'));
 
     const schedule = !task.timer ? 'Schedule status unavailable'
       : task.timer.active ? task.triggerAvailable === false ? 'Auto-sync trigger unavailable'

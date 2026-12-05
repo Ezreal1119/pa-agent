@@ -44,7 +44,7 @@ import { wecomRunDetail } from "./run-detail.js";
 import { chatHistory, ChatHistoryError, CHAT_HISTORY_PAGE_SIZE, historyPageSize } from "./chat-history.js";
 import type { AgentConfigOptions } from "../config.js";
 import { AgentSettingsStore, validateAgentSettings } from "./agent-settings.js";
-import { onesCatalogEntry, subAgentId, windowsToolsCatalogEntry } from "./sub-agents.js";
+import { onesCatalogEntry, subAgentId, windowsToolsCatalogEntry, ucrmCatalogEntry } from "./sub-agents.js";
 import { WebAuth } from "./auth.js";
 import { WecomContacts, observation } from "./wecom-contacts.js";
 import { WebOriginPolicy, RequestOriginError } from "./origin.js";
@@ -83,6 +83,8 @@ import { ResearchService } from "../research/service.js";
 import { createResearchEngine, type ResearchEngine } from "../research/agent.js";
 import { researchRoute } from "../research/routes.js";
 import { ResearchError, config as researchConfig, type ResearchConfig } from "../research/domain.js";
+import { ucrmConnection } from "../ucrm/client.js";
+import { ucrmOverview } from "../ucrm/overview.js";
 import { SyncService } from "../knowledge-sync/service.js";
 import { AutoSync } from "../knowledge-sync/auto-sync.js";
 import { syncOverview } from "./sync-overview.js";
@@ -103,7 +105,7 @@ const MONTH = 30 * 86400000;
 class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }
 type ModelSettings = { apiKey: string; baseUrl: string; modelId: string; contextWindow: number; maxTokens: number };
 type RecordState = { userRoleStyle?: string; wecomUserId?: string; channel?: "mcp" | "http-api"; id: string; persistedFile?: string; session?: AgentSession; running: boolean; title: string; updated: string; context?: unknown; opening?: Promise<AgentSession>; cancelled?: boolean; activeRunId?: string; activeRunText?: string; mutating?: boolean; cancelQueued?: () => void };
-export interface WebOptions extends Pick<AgentConfigOptions, "windowsTools"> { memoryOptimizer?: { callModel?: OptimizerModelCaller; now?: () => number }; memoryRecall?: AgentConfigOptions["memoryRecall"]; ones?: AgentConfigOptions["ones"]; compaction?: AgentConfigOptions["compaction"]; httpApi?: HttpApiOptions; knowledgeExport?: { tokens?: ExportToken[] }; firmware?: { client?: FirmwareClient; extractor?: FirmwareExtractor; pollMs?: number; publicBase?: string }; research?: { engine?: () => ResearchEngine; settings?: ResearchConfig }; wecomImport?: { reader: WecomReader; disk?: (bytes: number) => Promise<void> }; autoSyncSchedule?: Pick<SftpScheduleClient, "status" | "save">; wecomSchedule?: Pick<SftpScheduleClient, "status" | "save">; librarySchedule?: Pick<SftpScheduleClient, "status" | "save">; sftpSchedule?: Pick<SftpScheduleClient, "status" | "save">; memoryInjection?: { planner: () => MemoryPlanner }; sync?: { planner?: () => Planner; converter?: () => Converter; timeoutMs?: number }; cwd?: string; dataDir?: string; resourcesDir?: string; model?: Partial<ModelSettings>; admin?: { account: string; password: string }; fileTools?: FileToolOptions; webTools?: WebToolOptions; mcp?: McpOptions; bridgeToken?: string; publicUrl?: string; maxConcurrentRuns?: number; runQueueLimit?: number; }
+export interface WebOptions extends Pick<AgentConfigOptions, "windowsTools" | "ucrm"> { memoryOptimizer?: { callModel?: OptimizerModelCaller; now?: () => number }; memoryRecall?: AgentConfigOptions["memoryRecall"]; ones?: AgentConfigOptions["ones"]; compaction?: AgentConfigOptions["compaction"]; httpApi?: HttpApiOptions; knowledgeExport?: { tokens?: ExportToken[] }; firmware?: { client?: FirmwareClient; extractor?: FirmwareExtractor; pollMs?: number; publicBase?: string }; research?: { engine?: () => ResearchEngine; settings?: ResearchConfig }; wecomImport?: { reader: WecomReader; disk?: (bytes: number) => Promise<void> }; autoSyncSchedule?: Pick<SftpScheduleClient, "status" | "save">; wecomSchedule?: Pick<SftpScheduleClient, "status" | "save">; librarySchedule?: Pick<SftpScheduleClient, "status" | "save">; sftpSchedule?: Pick<SftpScheduleClient, "status" | "save">; memoryInjection?: { planner: () => MemoryPlanner }; sync?: { planner?: () => Planner; converter?: () => Converter; timeoutMs?: number }; cwd?: string; dataDir?: string; resourcesDir?: string; model?: Partial<ModelSettings>; admin?: { account: string; password: string }; fileTools?: FileToolOptions; webTools?: WebToolOptions; mcp?: McpOptions; bridgeToken?: string; publicUrl?: string; maxConcurrentRuns?: number; runQueueLimit?: number; }
 
 export async function createWebServer(options: WebOptions = {}) {
   const cwd = path.resolve(options.cwd ?? process.cwd());
@@ -138,10 +140,15 @@ export async function createWebServer(options: WebOptions = {}) {
   const subAgents = {
     ones: onesCatalogEntry(resourcesDir, settings, options.ones, ones),
     "windows-tools": windowsToolsCatalogEntry(resourcesDir, dataDir),
+    ucrm: ucrmCatalogEntry(resourcesDir, dataDir),
   };
-  const defaultSubAgents = { ones: options.ones?.enabled ?? false, "windows-tools": options.windowsTools?.enabled ?? false };
+  const defaultSubAgents = { ones: options.ones?.enabled ?? false, "windows-tools": options.windowsTools?.enabled ?? false, ucrm: options.ucrm?.enabled ?? false };
   const subAgentRequested = (id: keyof typeof subAgents) => agentSettings.subAgents?.[id] ?? defaultSubAgents[id];
   const onesOptions = () => ({ ...options.ones, ...ones, enabled: subAgentRequested("ones") && !subAgents.ones.unavailable });
+  const ucrmOptions = () => ({
+    enabled: subAgentRequested("ucrm") && !subAgents.ucrm.unavailable,
+    connection: options.ucrm?.connection ?? ucrmConnection({...diskEnv, ...process.env}),
+  });
   const windowsToolsOptions = () => ({ enabled: subAgentRequested("windows-tools") && !subAgents["windows-tools"].unavailable });
   const recallDefaults = memoryRecallConfig(options.memoryRecall, { ...diskEnv, ...process.env });
   const recallConfig = () => ({ ...recallDefaults, enabled: agentSettings.memoryRecall?.enabled ?? recallDefaults.enabled });
@@ -275,7 +282,7 @@ export async function createWebServer(options: WebOptions = {}) {
   const getRuntime = async () => {
     if (!configured()) throw new HttpError(409, "Set BASE_URL, MODEL_ID, and API_KEY in .env, then restart the service.");
     if (!initializing) {
-      const config: AgentConfigOptions = { cwd, dataDir, resourcesDir, model: settings, ones: onesOptions(), windowsTools: windowsToolsOptions(), memoryRecall: recallConfig(), compaction: compactionConfig, fileTools: fileConfig, libraryLinksEnabled: agentSettings.libraryLinks.enabled, firmwareEnabled: agentSettings.firmware?.enabled ?? false, webTools: webConfig };
+      const config: AgentConfigOptions = { cwd, dataDir, resourcesDir, model: settings, ones: onesOptions(), windowsTools: windowsToolsOptions(), ucrm: ucrmOptions(), memoryRecall: recallConfig(), compaction: compactionConfig, fileTools: fileConfig, libraryLinksEnabled: agentSettings.libraryLinks.enabled, firmwareEnabled: agentSettings.firmware?.enabled ?? false, webTools: webConfig };
       initializing = AgentRuntime.create(config).then(value => runtime = value).catch(error => { initializing = undefined; throw error; });
     }
     return initializing;
@@ -652,7 +659,7 @@ export async function createWebServer(options: WebOptions = {}) {
         if (url.pathname === "/api/prompt/preview" && method === "POST") {
           const body = await readBody(req, 262144);
           if (Object.keys(body).some(k => !["instructions", "mode"].includes(k)) || !["standard", "mcp"].includes(body.mode)) throw new HttpError(400, "Provide instructions and standard or mcp mode.");
-          const config = resolveConfig({cwd,dataDir,resourcesDir,ones:onesOptions(),windowsTools:windowsToolsOptions(),memoryRecall:recallConfig(),model:{...settings,apiKey:settings.apiKey || "preview-only",baseUrl:settings.baseUrl || "https://preview.invalid",modelId:settings.modelId || "not-configured"},fileTools:fileConfig,webTools:webConfig,libraryLinksEnabled:agentSettings.libraryLinks.enabled,firmwareEnabled:agentSettings.firmware?.enabled ?? false});
+          const config = resolveConfig({cwd,dataDir,resourcesDir,ones:onesOptions(),windowsTools:windowsToolsOptions(),ucrm:ucrmOptions(),memoryRecall:recallConfig(),model:{...settings,apiKey:settings.apiKey || "preview-only",baseUrl:settings.baseUrl || "https://preview.invalid",modelId:settings.modelId || "not-configured"},fileTools:fileConfig,webTools:webConfig,libraryLinksEnabled:agentSettings.libraryLinks.enabled,firmwareEnabled:agentSettings.firmware?.enabled ?? false});
           const release = await knowledgeLock(path.join(dataDir,"urovo-product-expert")).read();
           try { return json(res, 200, {...await previewPrompt(config,body.mode === "mcp",body.instructions), reasoning: isDeepSeekModel(settings) ? agentSettings.effort : "provider-default"}); }
           finally { release(); }
@@ -802,7 +809,8 @@ export async function createWebServer(options: WebOptions = {}) {
         const route = url.pathname.slice("/api/sync/".length);
         if (route === "overview" && method === "GET") {
           res.setHeader("Cache-Control", "private, no-store");
-          return json(res, 200, { tasks: await syncOverview({
+          const ucrmSync = await ucrmOverview(dataDir, Boolean(ucrmOptions().connection.baseUrl));
+          return json(res, 200, { tasks: [...await syncOverview({
             auto: { timer: autoSyncSchedule, lastRun: autoSync.status().lastRun,
               lastFinished: synchronize.latestCompletion(), triggerAvailable: autoSyncSocket.status().available && configured() },
             imports: [
@@ -810,7 +818,7 @@ export async function createWebServer(options: WebOptions = {}) {
               { source: "sftp", timer: sftpSchedule, latest: async () => (await sftpSync.list(1))[0] },
               { source: "library", timer: librarySchedule, latest: async () => (await libraryImports.list(1))[0] },
             ],
-          }) });
+          }), ...(ucrmSync ? [ucrmSync] : [])] });
         }
         if (route === "settings/schedule" && method === "GET") return json(res, 200, {
           ...await autoSyncSchedule.status(), ...autoSync.status(), trigger: autoSyncSocket.status(),
@@ -1219,7 +1227,7 @@ export async function createWebServer(options: WebOptions = {}) {
               }
               if (event.type === "tool_execution_end") {
                 recordSubAgentResult(metric, event.result);
-                const result = event.result as { details?: { metrics?: { vision?: { cached?: boolean; usage?: unknown }[] }; onesTask?: {status?: string}; memoryTask?: {status?: string}; windowsToolsTask?: {status?: string} } };
+                const result = event.result as { details?: { metrics?: { vision?: { cached?: boolean; usage?: unknown }[] }; onesTask?: {status?: string}; memoryTask?: {status?: string}; windowsToolsTask?: {status?: string}; ucrmTask?: {status?: string} } };
                 for (const vision of result?.details?.metrics?.vision ?? []) {
                   if (vision.cached) continue;
                   metric.usage!.requests++;
@@ -1236,7 +1244,7 @@ export async function createWebServer(options: WebOptions = {}) {
                 const start = toolStarts.get(event.toolCallId);
                 if (timing && start !== undefined) { timing.finishedAt = new Date().toISOString(); timing.elapsedMs = Math.round(performance.now() - start); }
                 saveRunMetric(session, metric);
-                const subTaskStatus = result?.details?.onesTask?.status ?? result?.details?.memoryTask?.status ?? result?.details?.windowsToolsTask?.status;
+                const subTaskStatus = result?.details?.onesTask?.status ?? result?.details?.memoryTask?.status ?? result?.details?.windowsToolsTask?.status ?? result?.details?.ucrmTask?.status;
                 const childFailed = machine && /^(failed|cancelled|interrupted)$/.test(subTaskStatus ?? "");
                 send("tool", { id: event.toolCallId, name: event.toolName, state: event.isError || childFailed ? "error" : "done", elapsedMs: timing?.elapsedMs });
               }

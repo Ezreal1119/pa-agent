@@ -1,4 +1,5 @@
 import { createOnesTool, ONES_GUIDANCE } from "../ones-agent/tool.js";
+import { makeUcrmDelegation, UCRM_GUIDANCE } from "../ucrm/tool.js";
 import { createWindowsToolsDelegationTool, WINDOWS_TOOLS_GUIDANCE } from "../windows-tools/tool.js";
 import path from "node:path";
 import {
@@ -39,6 +40,7 @@ export function capabilityGuidance(config: AgentConfig, textOnly: boolean) {
   return [
     ...(config.ones.enabled ? [ONES_GUIDANCE] : []),
     ...(config.windowsTools.enabled ? [WINDOWS_TOOLS_GUIDANCE] : []),
+    ...(config.ucrm.enabled ? [UCRM_GUIDANCE] : []),
     ...(textOnly
       ? [
           "This is a text-only MCP / HTTP API product expert session. Enterprise Memory and all knowledge are read-only. No memory mutation, binary-document/image processing, upload, file creation, or arbitrary command execution is available. Never claim to have changed memories or produced attachments.",
@@ -188,11 +190,13 @@ export function promptTools(
   onesTool?: ToolDefinition<any, any>,
   memoryTracker?: TurnEvidenceTracker,
   windowsToolsTool?: ToolDefinition<any, any>,
+  ucrmTool?: ToolDefinition<any, any>,
 ) {
   const custom: ToolDefinition<any, any>[] = [
-    ...publishedSearchTools(config.cwd, { exclude: ["**/windows-tools/workspace", "**/windows-tools/workspace/**"] }),
+    ...publishedSearchTools(config.cwd, { exclude: ["**/windows-tools/workspace", "**/windows-tools/workspace/**", "**/ucrm", "**/ucrm/**"] }),
     ...(config.ones.enabled ? [onesTool ?? createOnesTool(config.ones)] : []),
     ...(config.windowsTools.enabled ? [windowsToolsTool ?? createWindowsToolsDelegationTool()] : []),
+    ...(config.ucrm.enabled ? [ucrmTool ?? makeUcrmDelegation()] : []),
     ...(!textOnly
       ? [
           createMemoryTool(config.dataDir, {

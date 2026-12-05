@@ -7,6 +7,8 @@ import path from 'node:path';
 import {once} from 'node:events';
 import {Client,StreamableHTTPClientTransport} from '@modelcontextprotocol/client';
 import {createWebServer} from '../dist/web/server.js';
+import {databasePath, FIELDS} from '../dist/ucrm/store.js';
+import {seed} from '../dist/ucrm/sync.js';
 import {AgentApi} from '../integrations/wecom-bridge/api.mjs';
 import {onesFixture,defaultModel,streamReply,isChild,currentTools,lastUser,system,until} from './ones-fixtures.mjs';
 
@@ -434,4 +436,63 @@ test('unified Enterprise Memory is injected across all four chat entry points wh
  assert.ok(captured[1].tools.some(t=>t.function.name==='memory'));
  assert.ok(!captured[2].tools.some(t=>t.function.name==='memory'));
  assert.ok(!captured[3].tools.some(t=>t.function.name==='memory'));
+});
+
+test('UCRM uses the existing switch, delegates on WeCom and API, and sends only its local task profile to the specialist', async t => {
+ const f = await fixture(t);
+ const switchRoute = '/api/sub-agents/ucrm';
+ assert.equal((await f.admin(switchRoute, 'PUT', {enabled:true})).status, 409);
+ await seed(databasePath(f.dataDir), [{
+  ...Object.fromEntries(FIELDS.map(field => [field, ''])),
+  ID:'fixture-a', 内部型号:'SQ66', 产品编码:'FIXTURE_READY', 产品状态:'已审核', 配置类型:'项目型',
+  更新时间:'2026-12-01 09:00:00', 配置特点:'SE2030', 适配器:'欧规',
+ }]);
+ await f.restart();
+ assert.equal((await f.admin(switchRoute, 'PUT', {enabled:true})).status, 200);
+ const preview = await (await f.admin('/api/prompt/preview','POST', {instructions:[], mode:'standard'})).text();
+ assert.match(preview, /ask_ucrm_agent/);
+ const report = await (await f.admin('/api/sync/overview')).json();
+ assert.ok(report.tasks.some(task => task.source === 'ucrm'));
+ const issue = 'SQ66 有哪些项目型配置？';
+ const delegation = {task:issue, background:'', confirmedFacts:[], corrections:[], constraints:[], unresolvedQuestions:[]};
+ const children = [];
+ f.setModel((body, res) => {
+  const results = currentTools(body);
+  if (system(body).includes('You are the UCRM product assembly specialist')) {
+   children.push(body);
+   if (!results.length) return streamReply(res, {tool:{name:'search_ucrm_assemblies',args:{model:'SQ66',type:'项目型'}}});
+   assert.match(results[0].content, /FIXTURE_READY/);
+   return streamReply(res, {text:'项目型配置 FIXTURE_READY。'});
+  }
+  if (!results.length) return streamReply(res, {tool:{name:'ask_ucrm_agent',args:delegation}});
+  return streamReply(res, {text:'查到 FIXTURE_READY。'});
+ });
+ const api = f.api();
+ const {id} = await api.json('/sessions','POST',{});
+ const done = await api.run(id, issue, [], () => {}, undefined, {botId:'bot', userId:'customer', chatType:'group', chatId:'test-group', at:Date.now()});
+ assert.equal(done.failed, false);
+ assert.equal(done.run.ucrmTasks[0].status, 'completed');
+ assert.equal(done.run.agentUsage.ucrm.requests, 2);
+ const first = JSON.parse(lastUser(children[0]).content);
+ assert.equal(first.question, issue);
+ assert.equal(first.localStartup.profiles[0].standard[0].productCode, 'FIXTURE_READY');
+ assert.deepEqual(children[0].tools.map(tool => tool.function.name).sort(), [
+  'get_ucrm_model_profile','search_ucrm_assemblies','verify_ucrm_assembly',
+ ]);
+ assert.doesNotMatch(JSON.stringify(children[0]), /BUSINESS_PRIVATE|MODEL_FIXTURE_SECRET/);
+ const submitted = await fetch(f.base+'/api/v1/ask',{
+  method:'POST', headers:{Authorization:`Bearer ${f.key}`,'Content-Type':'application/json'}, body:JSON.stringify({question:issue}),
+ });
+ assert.equal(submitted.status, 202);
+ const remoteTask = await f.apiResult((await submitted.json()).task_id);
+ assert.equal(remoteTask.ucrm_tasks[0].status, 'completed');
+ assert.equal(remoteTask.agent_usage.ucrm.requests, 2);
+ const mcp = await f.mcpClient();
+ const requested = (await mcp.callTool({name:'ask_product_expert',arguments:{question:issue}})).structuredContent;
+ let result;
+ await until(async () => {
+  result = (await mcp.callTool({name:'get_task_result',arguments:{task_id:requested.task_id}})).structuredContent;
+  return result.status === 'completed';
+ });
+ assert.equal(result.ucrm_tasks[0].status, 'completed');
 });

@@ -4,7 +4,11 @@ import { ONES_DELEGATION_TOOL, ONES_FINISH_TOOL, ONES_GUIDANCE } from "../ones-a
 import { readyWindowsWorkspace, WINDOWS_READ_TOOLS, windowsToolsPrompt, windowsWorkspace } from "../windows-tools/config.js";
 import { WINDOWS_DELEGATION_TOOL, WINDOWS_TOOLS_GUIDANCE } from "../windows-tools/tool.js";
 
-export const SUB_AGENT_IDS = ["ones", "windows-tools"] as const;
+import { UCRM_DELEGATION_TOOL, UCRM_GUIDANCE, UCRM_INTERNAL_TOOLS } from "../ucrm/tool.js";
+import { ucrmPrompt } from "../ucrm/config.js";
+import { databasePath, hasSnapshot } from "../ucrm/store.js";
+
+export const SUB_AGENT_IDS = ["ones", "windows-tools", "ucrm"] as const;
 export type SubAgentId = typeof SUB_AGENT_IDS[number];
 export type SubAgentSwitches = Partial<Record<SubAgentId, boolean>>;
 
@@ -14,7 +18,7 @@ interface SubAgentCatalogEntry {
   name: string;
   description: string;
   supervisorTool: ToolSummary & { guidance: string };
-  internalTools: ToolSummary[];
+  internalTools: readonly ToolSummary[];
   mcpTools: string[];
   prompt: string;
   unavailable?: string;
@@ -77,5 +81,17 @@ export function windowsToolsCatalogEntry(resourcesDir: string, dataDir: string):
   } catch {
     entry.unavailable = "Upload the PCTool and SNTool snapshots to .data/windows-tools/workspace and restart the service.";
   }
+  return entry;
+}
+
+export function ucrmCatalogEntry(resourcesDir: string, dataDir: string): SubAgentCatalogEntry {
+  const entry: SubAgentCatalogEntry = {
+    id: "ucrm", name: "UCRM Agent", description: "Searches product assembly records and verifies configurations in UCRM.",
+    supervisorTool: {...UCRM_DELEGATION_TOOL, guidance: UCRM_GUIDANCE},
+    internalTools: UCRM_INTERNAL_TOOLS, mcpTools: [], prompt: "",
+  };
+  try { entry.prompt = ucrmPrompt(resourcesDir); }
+  catch { return {...entry, unavailable: "The UCRM system prompt is missing."}; }
+  if (!hasSnapshot(databasePath(dataDir))) entry.unavailable = "Import the UCRM assembly snapshot and restart the service.";
   return entry;
 }

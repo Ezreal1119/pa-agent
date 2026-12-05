@@ -1,8 +1,10 @@
-import { WINDOWS_TOOLS_RECEIPT } from "../sub-agents/metrics.js";
+import { UCRM_RECEIPT, WINDOWS_TOOLS_RECEIPT } from "../sub-agents/metrics.js";
 import { ONES_RECEIPT } from "../ones-agent/store.js";
 import { historyRounds } from "./session-history.js";
 import { OnesAgentService, removeOnesParent } from "../ones-agent/service.js";
 import { createOnesTool } from "../ones-agent/tool.js";
+import { UcrmAgentService } from "../ucrm/service.js";
+import { makeUcrmDelegation } from "../ucrm/tool.js";
 import { WindowsToolsService } from "../windows-tools/service.js";
 import { createWindowsToolsDelegationTool } from "../windows-tools/tool.js";
 import { meterSession } from "../usage/ledger.js";
@@ -48,6 +50,7 @@ export class AgentRuntime {
   readonly files?: FileTools;
   readonly ones?: OnesAgentService;
   readonly windowsTools?: WindowsToolsService;
+  readonly ucrm?: UcrmAgentService;
   readonly memoryStore: MemoryStore;
   private fileCleanupTimer?: NodeJS.Timeout;
 
@@ -62,6 +65,7 @@ export class AgentRuntime {
       this.fileCleanupTimer.unref();
     }
     if (config.ones.enabled) this.ones = new OnesAgentService(config.ones, config, modelRuntime);
+    if (config.ucrm.enabled) this.ucrm = new UcrmAgentService(config, modelRuntime);
     if (config.windowsTools.enabled) this.windowsTools = new WindowsToolsService(config, modelRuntime);
     this.retention = new SessionRetention(config.sessionsDir, console.error, async id => { await this.removeSubAgentSessions(id); await new FileStore(config.fileTools).remove(id); });
     this.retention.start();
@@ -195,6 +199,7 @@ export class AgentRuntime {
       question: string;
       onesCalls: number;
       windowsToolsCalls: number;
+      ucrmCalls: number;
       memoryRevision?: string;
       observedReads: Set<string>;
       observedOnesSources: Set<string>;
@@ -255,11 +260,24 @@ export class AgentRuntime {
       return result;
     }) : undefined;
 
+    const ucrmService = this.ucrm;
+    const ucrmTool = ucrmService ? makeUcrmDelegation(async (input, toolCallId, signal) => {
+      const run = parentRun;
+      if (!run || !boundSession) throw new Error("UCRM delegation requires an active parent question.");
+      if (run.ucrmCalls >= this.config.ucrm.maxDelegations) throw new Error("本轮 UCRM 委派次数已用尽。");
+      run.ucrmCalls++;
+      const binding = {round: historyRounds(boundSession), toolCallId};
+      const result = await ucrmService.run(sessionManager.getSessionId(), run.question, input, binding, signal, boundSession.thinkingLevel);
+      const {answer: _answer, ...receipt} = result;
+      sessionManager.appendCustomEntry(UCRM_RECEIPT, {...binding, result: receipt});
+      return result;
+    }) : undefined;
+
     const preparedTools = promptTools(this.config, !!options.textOnly, files, sessionManager.getSessionId(), () => {
       const message = boundSession?.messages.findLast(message => message.role === "user");
       if (!message) return undefined;
       return typeof message.content === "string" ? message.content : message.content.filter(block => block.type === "text").map(block => block.text).join("");
-    }, (file, userId, toolId) => registerGeneratedFile(sessionManager, userId, toolId, file), onesTool, memoryTracker, windowsToolsTool);
+    }, (file, userId, toolId) => registerGeneratedFile(sessionManager, userId, toolId, file), onesTool, memoryTracker, windowsToolsTool, ucrmTool);
 
     const { session } = await createAgentSession({
       cwd: this.config.cwd,
@@ -331,6 +349,7 @@ export class AgentRuntime {
             question: text,
             onesCalls: 0,
             windowsToolsCalls: 0,
+            ucrmCalls: 0,
             memoryRevision: memCtx.revision,
             observedReads: new Set(),
             observedOnesSources: new Set(),
@@ -338,7 +357,7 @@ export class AgentRuntime {
           return await prompt(text, options);
         } finally { parentRun = undefined; release?.(); waitingOrRunning = undefined; }
       };
-      const excludedReads = [this.config.windowsTools.workspace];
+      const excludedReads = [this.config.windowsTools.workspace, this.config.ucrm.directory];
       if (!files && !options.textOnly) guardNativeReads(session, [], this.config.cwd, false, excludedReads, recordKnowledgeRead);
       installMessageAttachments(session, files?.store.directory(session.sessionId));
       if (options.textOnly) guardNativeReads(session, [path.join(this.config.dataDir, "urovo-product-expert"), path.join(this.config.dataDir, "ums-expert"), path.join(this.config.resourcesDir, "skills")], this.config.cwd, true, excludedReads, recordKnowledgeRead);
@@ -369,15 +388,17 @@ export class AgentRuntime {
 
   async removeSubAgentSessions(id: string) {
     await this.windowsTools?.deleteParent(id);
+    await this.ucrm?.deleteParent(id);
     if (this.ones) await this.ones.deleteParent(id);
     else await removeOnesParent(this.config.dataDir, id);
   }
 
-  async close() { await Promise.all([this.ones?.close(), this.windowsTools?.close()]); this.dispose(); }
+  async close() { await Promise.all([this.ones?.close(), this.windowsTools?.close(), this.ucrm?.close()]); this.dispose(); }
 
   dispose(): void {
     this.ones?.dispose();
     this.windowsTools?.dispose();
+    this.ucrm?.dispose();
     this.retention.dispose();
     if (this.fileCleanupTimer) clearInterval(this.fileCleanupTimer);
   }
