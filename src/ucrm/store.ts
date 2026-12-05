@@ -98,21 +98,60 @@ export class Store {
       );
     `);
   }
-  replaceDataset(name: string, rows: {id: string; body: unknown}[], observed: string) {
+  datasetRows(name: string) {
+    const exists = this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='datasets' AND type='table'").get();
+    if (!exists) return [];
+    return this.db.prepare("SELECT id, body, observed FROM datasets WHERE name=?").all(name)
+      .map(row => ({id: row.id as string, body: JSON.parse(row.body as string) as unknown, observed: row.observed as string}));
+  }
+  datasetCount(name: string) {
+    const exists = this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='datasets' AND type='table'").get();
+    return exists ? Number(this.db.prepare("SELECT COUNT(*) AS count FROM datasets WHERE name=?").get(name)?.count) : 0;
+  }
+  datasetTimestamp(name: string) {
+    const exists = this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='datasets' AND type='table'").get();
+    return exists ? this.db.prepare("SELECT MAX(observed) AS observed FROM datasets WHERE name=?").get(name)?.observed as string | null : undefined;
+  }
+  applyDataset(name: string, rows: {id: string; body: unknown}[], observed: string, options: {
+    complete?: boolean; metadata?: Record<string, string>; timestampKey?: string;
+  } = {}) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db.prepare("DELETE FROM datasets WHERE name=?").run(name);
-      const insert = this.db.prepare("INSERT OR REPLACE INTO datasets VALUES (?,?,?,?)");
-      for (const row of rows) insert.run(name, row.id, JSON.stringify(row.body), observed);
+      const counts = {added: 0, updated: 0, removed: 0, unchanged: 0};
+      const existing = new Map(this.db.prepare("SELECT id, body, observed FROM datasets WHERE name=?")
+        .all(name).map(entry => [entry.id as string, entry]));
+      const write = this.db.prepare(`INSERT INTO datasets VALUES (?,?,?,?)
+        ON CONFLICT(name,id) DO UPDATE SET body=excluded.body, observed=excluded.observed`);
+      for (const row of rows) {
+        const previous = existing.get(row.id);
+        existing.delete(row.id);
+        const oldBody = previous ? JSON.parse(previous.body as string) : undefined;
+        const updated = (row.body as {updatedAt?: string}).updatedAt;
+        const oldUpdated = oldBody?.updatedAt ?? oldBody?.updateDate;
+        if (previous && (String(previous.observed) > observed || updated && typeof oldUpdated === "string" &&
+          /^\d{4}-\d{2}-\d{2} /.test(oldUpdated) && oldUpdated > updated)) {
+          counts.unchanged++;
+          continue;
+        }
+        const body = JSON.stringify(row.body);
+        if (!previous) counts.added++;
+        else if (previous.body === body) counts.unchanged++;
+        else counts.updated++;
+        write.run(name, row.id, body, observed);
+      }
+      if (options.complete) {
+        const remove = this.db.prepare("DELETE FROM datasets WHERE name=? AND id=? AND observed<=?");
+        for (const id of existing.keys()) counts.removed += Number(remove.run(name, id, observed).changes);
+      }
+      if (!options.timestampKey || (this.meta(options.timestampKey) ?? "") <= observed) {
+        for (const [key, value] of Object.entries(options.metadata ?? {})) this.setMeta(key, value);
+      }
       this.db.exec("COMMIT");
+      return counts;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    return rows.length;
-  }
-  datasetCount(name: string) {
-    return Number(this.db.prepare("SELECT COUNT(*) AS count FROM datasets WHERE name=?").get(name)?.count ?? 0);
   }
   close() { this.db.close(); }
   meta(key: string): string | undefined {

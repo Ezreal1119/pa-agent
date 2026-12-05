@@ -26,3 +26,17 @@ npm run ucrm:sync -- incremental
 After the first successful run, install and enable `deploy/product-expert-ucrm.service` and `deploy/product-expert-ucrm.timer` using the existing VPS systemd workflow. The units assume `/opt/ProductExpertCloud`, service account `productexpert`, and the standard `.data/ucrm` directory. The timer runs at 05:00 Beijing time, with a full reconciliation on Sunday. Use `npm run ucrm:sync -- full` for a manual reconciliation.
 
 The workspace's **Scheduled tasks** panel shows the most recent run, the last successful sync, and change counts. Incomplete scans keep the previous snapshot and sync date. UCRM errors fall back to clearly labeled local data during a chat.
+
+
+## Accessory and software catalogs
+
+Import the provided CSV files into the existing SQLite store. The importer keeps records outside the scope of the CSV.
+
+```sh
+npm run ucrm:sync -- catalog-import parts /absolute/path/to/accessories.csv
+npm run ucrm:sync -- catalog-import software /absolute/path/to/software.csv
+```
+
+Catalog requests use a fresh authorized login and a dedicated worker. The VPS needs access to the two modules under its UCRM service account. Batch questions use the SQLite snapshot. To enable single-record online checks, configure `UCRM_PARTS_LOOKUP_FIELDS` and `UCRM_SOFTWARE_LOOKUP_FIELDS` as JSON objects mapping `id`, `productCode`, or `materialNo` to the exact filters confirmed for each authorized module. Omit unsupported fields. The reader checks that the whole bounded response matches the filter.
+
+Run `npm run ucrm:sync -- catalog-scheduled` to validate both datasets before enabling `product-expert-ucrm-catalog.timer`. The separate timer runs at 05:00 Beijing time. Each dataset is updated after the full authorized scan passes completeness and identity checks. Scheduled tasks shows the last result for each dataset. A failed run keeps its previous snapshot.

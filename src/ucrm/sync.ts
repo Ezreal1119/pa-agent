@@ -77,20 +77,3 @@ export async function synchronizeUcrm(
     return run;
   } finally { await release(); }
 }
-
-export async function synchronizeDatasets(
-  file: string, reader: Pick<UcrmClient, "parts" | "software">, signal: AbortSignal,
-  now: () => Date = () => new Date(),
-) {
-  const observed = now().toISOString();
-  const counts: Record<string, number> = {};
-  const loaders = [["parts", () => reader.parts(signal)], ["software", () => reader.software(signal)]] as const;
-  for (const [name, load] of loaders) {
-    signal.throwIfAborted();
-    const data = await load();
-    if (!Number.isSafeInteger(data.total) || data.total <= 0 || data.rows.length !== data.total)
-      throw new Error(`The UCRM ${name} scan was incomplete.`);
-    counts[name] = inStore(file, store => store.replaceDataset(name, data.rows, observed), true);
-  }
-  return counts;
-}

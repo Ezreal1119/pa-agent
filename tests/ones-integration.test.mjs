@@ -9,6 +9,8 @@ import {Client,StreamableHTTPClientTransport} from '@modelcontextprotocol/client
 import {createWebServer} from '../dist/web/server.js';
 import {databasePath, FIELDS} from '../dist/ucrm/store.js';
 import {seed} from '../dist/ucrm/sync.js';
+import {catalogRow} from '../dist/ucrm/catalog-data.js';
+import {seedCatalog} from '../dist/ucrm/catalog-sync.js';
 import {AgentApi} from '../integrations/wecom-bridge/api.mjs';
 import {onesFixture,defaultModel,streamReply,isChild,currentTools,lastUser,system,until} from './ones-fixtures.mjs';
 
@@ -477,7 +479,7 @@ test('UCRM uses the existing switch, delegates on WeCom and API, and sends only 
  assert.equal(first.question, issue);
  assert.equal(first.localStartup.profiles[0].standard[0].productCode, 'FIXTURE_READY');
  assert.deepEqual(children[0].tools.map(tool => tool.function.name).sort(), [
-  'get_ucrm_model_profile','search_ucrm_assemblies','verify_ucrm_assembly',
+  'get_ucrm_model_profile','search_ucrm_assemblies','search_ucrm_catalog','verify_ucrm_assembly','verify_ucrm_catalog',
  ]);
  assert.doesNotMatch(JSON.stringify(children[0]), /BUSINESS_PRIVATE|MODEL_FIXTURE_SECRET/);
  const submitted = await fetch(f.base+'/api/v1/ask',{
@@ -495,4 +497,50 @@ test('UCRM uses the existing switch, delegates on WeCom and API, and sends only 
   return result.status === 'completed';
  });
  assert.equal(result.ucrm_tasks[0].status, 'completed');
+});
+
+test('UCRM supervisor routes a catalog query to the specialist with the relevant local snapshot', async t => {
+ const f = await fixture(t);
+ const db = databasePath(f.dataDir);
+ await seed(db, [{
+  ...Object.fromEntries(FIELDS.map(field => [field, ''])),
+  ID:'assembly-row', 内部型号:'SQ66', 产品编码:'ASSEMBLY_ONLY', 产品状态:'已审核', 配置类型:'项目型',
+  更新时间:'2026-12-01 09:00:00',
+ }]);
+ await seedCatalog(db, 'parts', [catalogRow('parts', {
+  id:'part-row', innerType:'SQ66', innerCode:'CATALOG_PART', material:'001', name:'Example accessory', listPrice:'50',
+ })]);
+ await seedCatalog(db, 'software', [catalogRow('software', {
+  ID:'software-row', 产品型号:'SQ66', 产品编码:'CATALOG_SOFTWARE', 料号:'001', 软件名称:'Example software',
+ })]);
+ await f.restart();
+ assert.equal((await f.admin('/api/sub-agents/ucrm', 'PUT', {enabled:true})).status, 200);
+ const query = 'SQ66 有哪些配件？';
+ const delegated = {task:query, module:'parts', model:'SQ66', background:'', confirmedFacts:[], corrections:[], constraints:[], unresolvedQuestions:[]};
+ const observed = [];
+ f.setModel((body, res) => {
+  const results = currentTools(body);
+  if (system(body).includes('You are the UCRM product assembly specialist')) {
+   if (!results.length) {
+    observed.push(JSON.parse(lastUser(body).content));
+    return streamReply(res, {tool:{name:'search_ucrm_catalog', args:{module:'parts', model:'SQ66'}}});
+   }
+   observed.push(JSON.parse(results[0].content));
+   return streamReply(res, {text:'配件：CATALOG_PART'});
+  }
+  if (!results.length) return streamReply(res, {tool:{name:'ask_ucrm_agent', args:delegated}});
+  return streamReply(res, {text:'SQ66 的配件目录中有 CATALOG_PART。'});
+ });
+ const api = f.api();
+ const {id} = await api.json('/sessions','POST',{});
+ const done = await api.run(id, query, [], () => {}, undefined, {botId:'bot', userId:'customer', chatType:'single', at:Date.now()});
+ assert.equal(done.failed,false);
+ assert.equal(done.run.ucrmTasks[0].status,'completed');
+ assert.equal(observed[0].localStartup.rows[0].productCode,'CATALOG_PART');
+ assert.equal(observed[1].rows.length,1);
+ assert.equal(observed[1].rows[0].productCode,'CATALOG_PART');
+ assert.doesNotMatch(JSON.stringify(observed),/ASSEMBLY_ONLY|CATALOG_SOFTWARE/);
+ const report = await (await f.admin('/api/sync/overview')).json();
+ const catalog = report.tasks.find(task=>task.source==='ucrm-catalog');
+ assert.deepEqual(catalog.modules.map(module=>[module.name,module.count]),[['parts',1],['software',1]]);
 });

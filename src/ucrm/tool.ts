@@ -4,16 +4,21 @@ import { delegationSchema } from "../sub-agents/delegation.js";
 import type { TaskReceipt } from "../sub-agents/tasks.js";
 import { inStore, matchesCriteria, type Row } from "./store.js";
 import type { UcrmClient } from "./client.js";
+import type { UcrmCatalogClient } from "./catalog-client.js";
+import { CATALOGS, catalogSummary, searchCatalog, type CatalogCriteria } from "./catalog-data.js";
+import { verifyCatalog } from "./catalog-ops.js";
 
-export const UCRM_GUIDANCE = "Call ask_ucrm_agent for UCRM product assembly queries: existing configurations, product codes, material numbers, approval status, and customization details. Pass exact identifiers when known. This is the source for matching a complete configuration to an assembly record. General model questions can use the product knowledge base.";
+export const UCRM_GUIDANCE = "Call ask_ucrm_agent for UCRM product assembly queries: existing configurations, product codes, material numbers, approval status, and customization details. Pass exact identifiers when known. This is the source for matching a complete configuration to an assembly record. Call the same tool for UCRM accessory or software catalog questions, including part names, compatible models, material numbers and catalog prices. Pass module parts for accessory catalog queries and software for software catalog queries. General model questions can use the product knowledge base.";
 export const UCRM_DELEGATION_TOOL = {
   name: "ask_ucrm_agent", label: "Query UCRM",
-  description: "Search product assembly records and configuration combinations. Supports internal model, product code, material number, approval status and customization, with live verification for specific records.",
+  description: "Search product assembly records and configuration combinations. Supports internal model, product code, material number, approval status and customization, with live verification for specific records. Also queries UCRM accessory and software catalogs by model, code, material number and name, with catalog pricing and authorized per-record verification.",
 };
 const field = Type.Optional(Type.String({minLength: 1, maxLength: 300}));
 const identifier = {model: field, productCode: field, materialNo: field};
 const filters = { ...identifier, type: field, state: field, feature: field, base: field, adapter: field, custom: field };
-const delegation = Type.Object({...delegationSchema.properties, ...identifier}, {additionalProperties: false});
+const catalogModule = Type.Union([Type.Literal("parts"), Type.Literal("software")]);
+const delegation = Type.Object({...delegationSchema.properties, ...identifier,
+  module: Type.Optional(Type.Union([Type.Literal("assembly"), Type.Literal("parts"), Type.Literal("software")]))}, {additionalProperties: false});
 export type UcrmDelegation = Static<typeof delegation>;
 export type UcrmAnswer = TaskReceipt & {answer: string; status: "completed" | "partial" | "failed" | "cancelled" | "interrupted"};
 export function makeUcrmDelegation(invoke?: (input: UcrmDelegation, id: string, signal?: AbortSignal) => Promise<UcrmAnswer>) {
@@ -30,6 +35,8 @@ export const UCRM_INTERNAL_TOOLS = [
   {name: "get_ucrm_model_profile", label: "Read model profile", description: "Get standard combinations and representative custom configurations for an exact internal model."},
   {name: "search_ucrm_assemblies", label: "Search local UCRM records", description: "Filter, count, and group local product assembly records. Combine conditions on the same row."},
   {name: "verify_ucrm_assembly", label: "Verify in UCRM", description: "Check exact identifiers or a model's configurations against the live system. Pass a product code or material number when known."},
+  {name: "search_ucrm_catalog", label: "Search UCRM catalogs", description: "Search the local accessory or software catalog. Filter, count, group and paginate records."},
+  {name: "verify_ucrm_catalog", label: "Verify a UCRM catalog record", description: "Verify a specific accessory or software record through authorized UCRM access and record confirmed changes locally."},
 ] as const;
 const compact = (row: Row) => ({
   id: row.ID, model: row.内部型号, productCode: row.产品编码, materialNo: row.料号,
@@ -37,14 +44,20 @@ const compact = (row: Row) => ({
   adapter: row.适配器, custom: row.定制描述.slice(0, 300), customTruncated: row.定制描述.length > 300,
   updated: row.更新时间, dataNote: row.数据提示,
 });
-export function startupProfile(file: string, identifiers: Pick<UcrmDelegation, "model" | "productCode" | "materialNo">, question = "") {
-  const {model, productCode, materialNo} = identifiers;
+export function startupProfile(file: string, identifiers: Pick<UcrmDelegation, "model" | "productCode" | "materialNo" | "module">, question = "") {
+  const {model, productCode, materialNo, module} = identifiers;
+  if (module === "parts" || module === "software") {
+    const criteria = {model, productCode, materialNo};
+    return (model || productCode || materialNo) ? searchCatalog(file, module, criteria, 8)
+      : inStore(file, store => ({module, ...catalogSummary(store, module)}));
+  }
   return inStore(file, store => {
     const overview = store.overview();
     const hit = productCode || materialNo ? store.search({productCode, materialNo}, 5) : undefined;
     const models = model ? [model] : hit?.rows.length ? [...new Set(hit.rows.map(row => row.内部型号))].slice(0, 2) : store.mentionedModels(question);
     return {
-      overview, identifiedRows: hit?.rows.map(compact),
+      overview, catalogs: Object.fromEntries(CATALOGS.map(name => [name, catalogSummary(store, name)])),
+      identifiedRows: hit?.rows.map(compact),
       profiles: models.map(target => {
         const profile = store.profile(target);
         const typeCounts: Record<string, number> = {};
@@ -55,8 +68,10 @@ export function startupProfile(file: string, identifiers: Pick<UcrmDelegation, "
     };
   });
 }
-export function ucrmReadTools(database: string, client: Pick<UcrmClient, "query">, signal: AbortSignal, onCall: () => void) {
+export function ucrmReadTools(database: string, client: Pick<UcrmClient, "query">, signal: AbortSignal, onCall: () => void,
+  catalogClient?: Pick<UcrmCatalogClient, "lookup">) {
   const textResult = (value: unknown) => ({content: [{type: "text" as const, text: JSON.stringify(value)}], details: {}});
+  const catalogCriteria = {module: catalogModule, ...identifier, id: field, name: field, state: field, type: field};
   return [
     defineTool({
       ...UCRM_INTERNAL_TOOLS[0], parameters: Type.Object({model: Type.String({minLength: 1, maxLength: 100})}, {additionalProperties: false}),
@@ -116,5 +131,24 @@ export function ucrmReadTools(database: string, client: Pick<UcrmClient, "query"
         }
       },
     }),
+    ...(catalogClient ? [
+      defineTool({
+        ...UCRM_INTERNAL_TOOLS[3], parameters: Type.Object({...catalogCriteria,
+          limit: Type.Optional(Type.Integer({minimum: 1, maximum: 30})), offset: Type.Optional(Type.Integer({minimum: 0})),
+          groupBy: Type.Optional(Type.Union([Type.Literal("model"), Type.Literal("state"), Type.Literal("type")])),
+        }, {additionalProperties: false}),
+        async execute(_id, {module, limit, offset, groupBy, ...criteria}) {
+          onCall();
+          return textResult(searchCatalog(database, module, criteria, limit, offset, groupBy));
+        },
+      }),
+      defineTool({
+        ...UCRM_INTERNAL_TOOLS[4], parameters: Type.Object(catalogCriteria, {additionalProperties: false}),
+        async execute(_id, {module, ...criteria}: CatalogCriteria & {module: "parts" | "software"}) {
+          onCall();
+          return textResult(await verifyCatalog(database, catalogClient, module, criteria, signal));
+        },
+      }),
+    ] : []),
   ];
 }

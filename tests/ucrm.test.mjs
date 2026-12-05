@@ -94,12 +94,13 @@ test("live verification compares exact identifiers, updates cache, and labels of
   assert.equal(inStore(db, store => store.search({productCode: "CODE-b"}).total), 0);
 });
 
-test("configured reader logs in normally, parses HTML rows, reuses session, and rejects an account binding page", async t => {
+test("configured reader logs in normally, parses HTML rows, reuses session, and accepts an authenticated binding page", async t => {
   const {root} = await fixture(t);
   const row = assembly("a", {定制描述: "fixture value"});
   let logins = 0;
   let rejected = false;
   let invalid = false;
+  let probeBlocked = false;
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -107,9 +108,16 @@ test("configured reader logs in normally, parses HTML rows, reuses session, and 
     if (req.url === "/ucrms/login") {
       logins++;
       assert.equal(form.get("userid"), "fixture");
+      // A real binding page also sets the session cookie before rendering.
+      res.setHeader("Set-Cookie", "JSESSIONID=fixture; Path=/ucrms; HttpOnly");
       if (rejected) return res.end("<html>账号绑定</html>");
-      res.writeHead(302, {Location: "/ucrms/index", "Set-Cookie": "JSESSIONID=fixture; Path=/ucrms; HttpOnly"});
+      res.writeHead(302, {Location: "/ucrms/index"});
       return res.end();
+    }
+    if (req.url.startsWith("/ucrms/utils/getDictList")) {
+      if (probeBlocked) { res.writeHead(302, {Location: "/ucrms/login"}); return res.end(); }
+      res.setHeader("Content-Type", "application/json");
+      return res.end(JSON.stringify({code: 200, data: []}));
     }
     assert.equal(req.url, "/ucrms/base/produce/list");
     assert.equal(req.headers.cookie, "JSESSIONID=fixture");
@@ -129,7 +137,14 @@ test("configured reader logs in normally, parses HTML rows, reuses session, and 
   assert.equal(logins, 1);
   invalid = true;
   await assert.rejects(client.query(args, 1, signal()), /valid product assembly page/);
+  // An unbound browser returns the binding page, but that session is already
+  // authenticated, so the data request must still succeed.
+  invalid = false;
   rejected = true;
+  const unbound = new UcrmClient(path.resolve("resources"), path.join(root, "unbound"), connection);
+  assert.equal((await unbound.query(args, 1, signal())).rows.length, 1);
+  // A binding page whose session really is dead must still be rejected.
+  probeBlocked = true;
   const blocked = new UcrmClient(path.resolve("resources"), path.join(root, "other"), connection);
   await assert.rejects(blocked.query(args, 1, signal()), /authorized session/);
 });

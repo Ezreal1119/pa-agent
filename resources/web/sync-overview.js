@@ -9,7 +9,7 @@
   const date = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Shanghai', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   });
-  const labels = { sync: 'Knowledge Auto-sync', wecom: 'WeCom imports', sftp: 'SFTP imports', library: 'Library imports', ucrm: 'UCRM Sync' };
+  const labels = { sync: 'Knowledge Auto-sync', wecom: 'WeCom imports', sftp: 'SFTP imports', library: 'Library imports', ucrm: 'UCRM Sync', 'ucrm-catalog': 'UCRM Catalog Sync' };
   const resultLabels = {
     running: ['Running', 'running'], stopping: ['Stopping', 'running'],
     failed: ['Failed', 'error'], interrupted: ['Interrupted', 'error'], stopped: ['Stopped', 'neutral'],
@@ -18,7 +18,7 @@
     skipped_busy: ['Skipped · busy', 'warning'],
   };
   const counters = {
-    added: 'added', updated: 'updated', inactive: 'inactive', published: 'published', delivered: 'imported', downloaded: 'downloaded', unchanged: 'unchanged',
+    added: 'added', updated: 'updated', inactive: 'inactive', removed: 'removed', published: 'published', delivered: 'imported', downloaded: 'downloaded', unchanged: 'unchanged',
     failed: 'failed', needs_review: 'for review', awaiting_confirmation: 'awaiting confirmation',
     not_attempted: 'not attempted', interrupted: 'interrupted', stopped: 'stopped', duplicate: 'duplicates', skipped: 'skipped',
   };
@@ -50,7 +50,7 @@
       if (/^[a-f0-9-]{36}$/.test(task.reportId ?? '')) link.hash = task.reportId;
     } else link.href = `/synchronize?tab=imports&source=${task.source}`;
     intro.append(title);
-    if (task.source !== 'ucrm') intro.append(link);
+    if (!['ucrm', 'ucrm-catalog'].includes(task.source)) intro.append(link);
     card.append(intro);
 
     const run = task.lastRun;
@@ -71,13 +71,18 @@
     const times = element('dl', undefined, 'sync-overview-times');
     if (run) {
       const label = !run.finished ? 'Started' : task.source === 'ucrm' && task.lastFinished === run.finished
-        ? 'Last Sync' : ['sync', 'ucrm'].includes(task.source) ? 'Last scheduled run' : 'Last import';
+        ? 'Last Sync' : ['sync', 'ucrm', 'ucrm-catalog'].includes(task.source) ? 'Last scheduled run' : 'Last import';
       timeRow(times, label, run.finished || run.started);
     }
     if (task.lastFinished && task.lastFinished !== run?.finished) timeRow(times, 'Last Sync', task.lastFinished);
     if (task.timer?.active && task.timer.next) timeRow(times, 'Next run', task.timer.next);
     if (times.children.length) card.append(times);
     if (task.source === 'ucrm' && run?.error) card.append(element('p', run.error, 'sync-overview-status'));
+    if (task.source === 'ucrm-catalog') for (const module of task.modules ?? []) {
+      const name = module.name === 'parts' ? 'Accessories' : 'Software';
+      const details = elCatalogDetails(module, name);
+      card.append(details);
+    }
 
     const schedule = !task.timer ? 'Schedule status unavailable'
       : task.timer.active ? task.triggerAvailable === false ? 'Auto-sync trigger unavailable'
@@ -85,6 +90,19 @@
       : task.timer.enabled ? 'Timer inactive' : 'Schedule off';
     if (schedule) card.append(element('p', schedule, 'sync-overview-schedule'));
     return card;
+  }
+
+  function elCatalogDetails(module, name) {
+    const block = element('div', undefined, 'sync-overview-counts');
+    const state = module.status === 'completed' ? 'Completed' : resultLabels[module.status]?.[0];
+    const changed = Object.entries(module.counts ?? {}).flatMap(([key, n]) => key !== 'unchanged' && n > 0 ? [`${n} ${counters[key] ?? key}`] : []);
+    block.append(element('p', [name, `${module.count} records`, state, ...changed].filter(Boolean).join(' · ')));
+    const times = element('dl', undefined, 'sync-overview-times');
+    if (module.lastSuccess) timeRow(times, 'Last Sync', module.lastSuccess);
+    else if (module.snapshotAt) timeRow(times, 'Snapshot', module.snapshotAt);
+    if (times.children.length) block.append(times);
+    if (module.error) block.append(element('p', module.error));
+    return block;
   }
 
   async function refresh() {

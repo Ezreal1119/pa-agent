@@ -3,16 +3,19 @@ import type { AgentConfig } from "../config.js";
 import { installToolBudget } from "../agent/tool-budget.js";
 import { runChildModel } from "../sub-agents/model.js";
 import { SubAgentTasks, type ParentBinding } from "../sub-agents/tasks.js";
+import { UcrmCatalogClient } from "./catalog-client.js";
 import { UcrmClient } from "./client.js";
 import { startupProfile, ucrmReadTools, type UcrmAnswer, type UcrmDelegation } from "./tool.js";
 
 export class UcrmAgentService {
   private readonly tasks: SubAgentTasks;
   private readonly client: UcrmClient;
+  private readonly catalogClient: UcrmCatalogClient;
   constructor(private config: AgentConfig, private models: ModelRuntime) {
     const settings = config.ucrm;
     this.tasks = new SubAgentTasks(settings);
     this.client = new UcrmClient(config.resourcesDir, settings.directory, settings.connection);
+    this.catalogClient = new UcrmCatalogClient(config.resourcesDir, settings.connection, settings.catalogFilters);
   }
 
   run(parentId: string, question: string, input: UcrmDelegation, binding: ParentBinding,
@@ -40,7 +43,7 @@ export class UcrmAgentService {
           task.signal.throwIfAborted();
           if (result.toolCalls >= settings.maxToolCalls) throw new Error("The UCRM tool call limit was reached.");
           result.toolCalls++;
-        });
+        }, this.catalogClient);
         ({session} = await createAgentSession({
           cwd, agentDir, modelRuntime: this.models, model, sessionManager: SessionManager.inMemory(cwd), settingsManager,
           resourceLoader, tools: tools.map(tool => tool.name), customTools: tools, thinkingLevel: effort ?? "medium",

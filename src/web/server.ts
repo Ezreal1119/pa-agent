@@ -84,7 +84,8 @@ import { createResearchEngine, type ResearchEngine } from "../research/agent.js"
 import { researchRoute } from "../research/routes.js";
 import { ResearchError, config as researchConfig, type ResearchConfig } from "../research/domain.js";
 import { ucrmConnection } from "../ucrm/client.js";
-import { ucrmOverview } from "../ucrm/overview.js";
+import { catalogFilters } from "../ucrm/catalog-client.js";
+import { ucrmOverview, ucrmCatalogOverview } from "../ucrm/overview.js";
 import { SyncService } from "../knowledge-sync/service.js";
 import { AutoSync } from "../knowledge-sync/auto-sync.js";
 import { syncOverview } from "./sync-overview.js";
@@ -148,6 +149,7 @@ export async function createWebServer(options: WebOptions = {}) {
   const ucrmOptions = () => ({
     enabled: subAgentRequested("ucrm") && !subAgents.ucrm.unavailable,
     connection: options.ucrm?.connection ?? ucrmConnection({...diskEnv, ...process.env}),
+    catalogFilters: options.ucrm?.catalogFilters ?? catalogFilters({...diskEnv, ...process.env}),
   });
   const windowsToolsOptions = () => ({ enabled: subAgentRequested("windows-tools") && !subAgents["windows-tools"].unavailable });
   const recallDefaults = memoryRecallConfig(options.memoryRecall, { ...diskEnv, ...process.env });
@@ -809,7 +811,9 @@ export async function createWebServer(options: WebOptions = {}) {
         const route = url.pathname.slice("/api/sync/".length);
         if (route === "overview" && method === "GET") {
           res.setHeader("Cache-Control", "private, no-store");
-          const ucrmSync = await ucrmOverview(dataDir, Boolean(ucrmOptions().connection.baseUrl));
+          const [ucrmSync, ucrmCatalogSync] = await Promise.all([
+            ucrmOverview(dataDir, Boolean(ucrmOptions().connection.baseUrl)), ucrmCatalogOverview(dataDir),
+          ]);
           return json(res, 200, { tasks: [...await syncOverview({
             auto: { timer: autoSyncSchedule, lastRun: autoSync.status().lastRun,
               lastFinished: synchronize.latestCompletion(), triggerAvailable: autoSyncSocket.status().available && configured() },
@@ -818,7 +822,7 @@ export async function createWebServer(options: WebOptions = {}) {
               { source: "sftp", timer: sftpSchedule, latest: async () => (await sftpSync.list(1))[0] },
               { source: "library", timer: librarySchedule, latest: async () => (await libraryImports.list(1))[0] },
             ],
-          }), ...(ucrmSync ? [ucrmSync] : [])] });
+          }), ...(ucrmSync ? [ucrmSync] : []), ...(ucrmCatalogSync ? [ucrmCatalogSync] : [])] });
         }
         if (route === "settings/schedule" && method === "GET") return json(res, 200, {
           ...await autoSyncSchedule.status(), ...autoSync.status(), trigger: autoSyncSocket.status(),
