@@ -115,6 +115,24 @@ class Client:
         except urllib.error.HTTPError as error:
             return error.code, error.headers.get("Location", ""), ""
 
+    def probe(self, opener):
+        """Verify the session with a lightweight authenticated endpoint.
+
+        Shiro redirects to /login when a session is not authenticated; network
+        errors are not treated as authentication failures so the following data
+        request reports them instead.
+        """
+        url = f"{self.base}/utils/getDictList?type=1"
+        request = urllib.request.Request(
+            url, headers={"X-Requested-With": "XMLHttpRequest", "Accept-Language": "zh-CN"}, method="GET")
+        try:
+            with opener.open(request, timeout=20) as response:
+                return response.status == 200 and b'"data"' in response.read(262144)
+        except urllib.error.HTTPError as error:
+            return not (300 <= error.code < 400)
+        except (OSError, urllib.error.URLError):
+            return True
+
     @contextlib.contextmanager
     def session_lock(self):
         with (self.state / "login.lock").open("a", encoding="utf-8") as lock:
@@ -136,15 +154,25 @@ class Client:
             if not user or not password:
                 raise ReadError("auth-required")
             jar.clear()
-            code, location, _ = self.request(opener, "login", {
+            code, location, text = self.request(opener, "login", {
                 "userid": user, "password": password, "tenantCode": os.environ.get("UCRM_TENANT") or "100", "isCust": "",
             })
             target = urllib.parse.urlsplit(urllib.parse.urljoin(self.base + "/", location))
             origin = urllib.parse.urlsplit(self.base)
             identity = tuple((cookie.name, cookie.value) for cookie in jar if not cookie.is_expired())
-            # An account binding or login page requires normal account setup.
-            if code not in (301, 302, 303, 307, 308) or target.netloc != origin.netloc \
-                    or not target.path.rstrip("/").endswith("/index") or not identity:
+            # Two successful login shapes:
+            #   1) A bound browser: 302 to /index.
+            #   2) An unbound browser: 200 with the account binding page. The
+            #      JSESSIONID is already authenticated and APIs work; binding
+            #      only gates the UI, so this is not a login failure.
+            bound = (code in (301, 302, 303, 307, 308)
+                     and target.netloc == origin.netloc
+                     and target.path.rstrip("/").endswith("/index"))
+            binding = code == 200 and ("账号绑定" in text or "未绑定" in text)
+            if (not bound and not binding) or not identity:
+                raise ReadError("auth-required")
+            # Trust whether data can actually be read, not where login redirected.
+            if not self.probe(opener):
                 raise ReadError("auth-required")
             staged = self.state / "session.tmp"
             jar.save(staged, ignore_discard=True)
