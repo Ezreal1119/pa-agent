@@ -627,13 +627,14 @@ test('Agent settings enforce authentication, CSRF, schema and provider capabilit
  const f=await fixture(t);const current=(await(await f.request('/api/agent-settings')).json()).settings;
  assert.equal((await f.request('/api/agent-settings','PUT',current,{'X-Local-Token':''})).status,403);
  assert.equal((await f.request('/api/agent-settings','PUT',current,{Cookie:''})).status,401);
- for (const memoryRecall of [null, [], {}, {enabled:'true'}, {enabled:true,extra:true}]) {
+ for (const memoryRecall of [null, [], {}, {enabled:true}, {enabled:false}, {enabled:'true'}, {enabled:true,extra:true}]) {
   assert.equal((await f.request('/api/agent-settings','PUT',{...current,memoryRecall})).status,400);
  }
  for(const body of [{...current,effort:'bad'},...[null,[],{},true,{enabled:'true',tools:{search:true,fetch:true}},{enabled:true,tools:{search:true}},{enabled:true,tools:{search:true,fetch:true,bash:true}},{enabled:true,tools:{search:'yes',fetch:true}},{enabled:true,tools:{search:true,fetch:true},apiKey:'injection'}].map(webTools=>({...current,webTools})),...[{enabled:'true'},null,[],{},{enabled:true,endpoint:'https://other.example'}].map(libraryLinks=>({...current,libraryLinks})),{...current,modelId:'injection'},{...current,fileTools:{enabled:true,tools:{bash:true}}},{...current,fileTools:{...current.fileTools,enabled:'true'}}])assert.equal((await f.request('/api/agent-settings','PUT',body)).status,400);
  assert.equal((await f.request('/api/agent-settings','PUT',{...current,effort:'high'})).status,400);
  assert.deepEqual((await(await f.request('/api/agent-settings')).json()).settings,current);
- const page=await(await f.request('/')).text();assert.ok(page.includes('Agent settings'));assert.ok(page.includes('id="memory-recall-enabled"'));assert.ok(!page.includes('id="api-key"'));assert.ok(!page.includes('id="base-url"'));assert.ok(!page.includes('data-effort='));
+ assert.equal((await f.request('/api/memory-injection/download')).status,404);
+ const page=await(await f.request('/')).text();assert.ok(page.includes('Agent settings'));assert.ok(page.includes('id="memory-observatory-open"'));assert.ok(!page.includes('id="memory-recall-enabled"'));assert.ok(!page.includes('id="memory-injection-open"'));assert.ok(!page.includes('id="api-key"'));assert.ok(!page.includes('id="base-url"'));assert.ok(!page.includes('data-effort='));
 });
 
 test('Agent preferences reject linked or malformed storage without changing other files', async t=>{
@@ -650,9 +651,10 @@ test('Agent preferences reject linked or malformed storage without changing othe
 test('legacy Agent preferences default library links on and persist an explicit off without rewriting existing switches', async t=>{
  const {AgentSettingsStore}=await import('../dist/web/agent-settings.js');
  const root=await mkdtemp(path.join(tmpdir(),'expert-links-preferences-'));t.after(()=>rm(root,{recursive:true,force:true}));
- const legacy={effort:'high',fileTools:{enabled:false,tools:Object.fromEntries(['pdf_read','docx_read','pptx_read','excel_read','excel_patch_template','image_read'].map(name=>[name,name==='pdf_read']))}};
+ const legacy={effort:'high',memoryRecall:{enabled:true},fileTools:{enabled:false,tools:Object.fromEntries(['pdf_read','docx_read','pptx_read','excel_read','excel_patch_template','image_read'].map(name=>[name,name==='pdf_read']))}};
  const store=new AgentSettingsStore(root);await writeFile(store.file,JSON.stringify(legacy));
- const loaded=await store.load({...legacy,libraryLinks:{enabled:true}});assert.deepEqual(loaded,{...legacy,fileTools:{tools:Object.fromEntries([...Object.keys(legacy.fileTools.tools),'excel_create','text_file_create'].map(name=>[name,false]))},libraryLinks:{enabled:true},webTools:{tools:{search:false,fetch:false}}});
+ const {memoryRecall:_dropped,...expectedLegacy}=legacy;
+ const loaded=await store.load({...expectedLegacy,libraryLinks:{enabled:true}});assert.deepEqual(loaded,{...expectedLegacy,fileTools:{tools:Object.fromEntries([...Object.keys(legacy.fileTools.tools),'excel_create','text_file_create'].map(name=>[name,false]))},libraryLinks:{enabled:true},webTools:{tools:{search:false,fetch:false}}});
  loaded.libraryLinks.enabled=false;await store.save(loaded);
  assert.deepEqual(await new AgentSettingsStore(root).load({...legacy,libraryLinks:{enabled:true}}),loaded);
  assert.equal((await stat(store.file)).mode&0o777,0o600);

@@ -573,6 +573,27 @@ export class MemoryOptimizerService {
     await fs.rename(tmp, file);
   }
 
+  private async supersedeOlderDrafts(excludeRunId: string): Promise<void> {
+    const files = await fs.readdir(this.runsDir).catch(() => []);
+    for (const f of files) {
+      if (!f.endsWith(".json") || f.startsWith(".")) continue;
+      const full = path.join(this.runsDir, f);
+      try {
+        const rec = JSON.parse(await fs.readFile(full, "utf8")) as OptimizerRunRecord;
+        if (rec.id !== excludeRunId && rec.status === "ready_to_confirm") {
+          rec.status = "cancelled";
+          rec.finishedAt = rec.finishedAt ?? stampBeijing(this.now());
+          rec.summary = "Superseded by newer optimization run.";
+          delete rec.proposedEntries;
+          delete rec.proposedArchives;
+          await this.saveRun(rec);
+        }
+      } catch {
+        // Ignore unreadable run logs
+      }
+    }
+  }
+
   async listRuns(limit = 25): Promise<Omit<OptimizerRunRecord, "proposedEntries" | "proposedArchives">[]> {
     const files = await fs.readdir(this.runsDir).catch(() => []);
     const records: OptimizerRunRecord[] = [];
@@ -716,6 +737,8 @@ export class MemoryOptimizerService {
             beforeIds: [entry.id],
             afterEntries: [],
           });
+        } else if (entry.dirtyReason) {
+          entry.dirtyReason = null;
         }
         continue;
       }
@@ -848,13 +871,14 @@ export class MemoryOptimizerService {
     }
 
     // 3. Select ONLY dirty / uncompiled clusters (Anti-Collapse Invariant #2: Never re-wash clean entries!)
+    // Untrusted candidate entries remain strictly quarantined in `/memory` -> `Candidates` until manual admin approval.
     const activeFacts = [...working.values()].filter(
-      e => (e.status === "active" || e.status === "candidate") && e.kind !== "index" && !e.locked,
+      e => e.status === "active" && e.kind !== "index" && !e.locked,
     );
     const isBootstrap = run.mode === "bootstrap" || !initialState.initialOptimizationConfirmed;
     const dirtyScopes = new Set<string>();
     for (const e of activeFacts) {
-      if (isBootstrap || !e.compiled || e.dirtyReason || e.status === "candidate" || (e.reviewAfter && e.reviewAfter <= today)) {
+      if (isBootstrap || !e.compiled || e.dirtyReason || (e.reviewAfter && e.reviewAfter <= today)) {
         for (const s of e.scope) dirtyScopes.add(s.toUpperCase());
       }
     }
@@ -863,7 +887,6 @@ export class MemoryOptimizerService {
         isBootstrap ||
         !e.compiled ||
         Boolean(e.dirtyReason) ||
-        e.status === "candidate" ||
         e.scope.some(s => dirtyScopes.has(s.toUpperCase())),
     );
 
@@ -1336,6 +1359,7 @@ export class MemoryOptimizerService {
       const omitNote = afterCompiled.omittedFactCount > 0 ? ` [${afterCompiled.omittedFactCount} truncated by budget]` : "";
       run.summary = `Preview ready: ${run.metrics.beforeActiveCount} -> ${run.metrics.afterActiveCount} active entries (${(run.metrics.beforePromptBytes / 1024).toFixed(1)} KB -> ${(run.metrics.afterPromptBytes / 1024).toFixed(1)} KB)${omitNote}. Click Confirm to apply.`;
       await this.saveRun(run);
+      await this.supersedeOlderDrafts(run.id);
       return run;
     }
 
@@ -1352,6 +1376,7 @@ export class MemoryOptimizerService {
       run.finishedAt = stampBeijing(this.now());
       run.summary = run.circuitBreakerReason;
       await this.saveRun(run);
+      await this.supersedeOlderDrafts(run.id);
       return run;
     }
 
@@ -1422,6 +1447,7 @@ export class MemoryOptimizerService {
     delete run.proposedEntries;
     delete run.proposedArchives;
     await this.saveRun(run);
+    await this.supersedeOlderDrafts(run.id);
   }
 
   async confirmRun(runId: string): Promise<OptimizerRunRecord> {

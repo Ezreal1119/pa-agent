@@ -1,5 +1,3 @@
-import { memoryRecallConfig } from "../memory-recall/config.js";
-import { fullMemory, memorySnapshot } from "../memory-recall/retrieve.js";
 import { recoverAllOnesReceipts, recoverOnesReceipts } from "../ones-agent/store.js";
 import { onesConnection } from "../ones-agent/config.js";
 import { removeOnesParent } from "../ones-agent/service.js";
@@ -50,7 +48,6 @@ import { WecomContacts, observation } from "./wecom-contacts.js";
 import { WebOriginPolicy, RequestOriginError } from "./origin.js";
 import { BridgeAccess } from "./bridge-access.js";
 import { RunGate, RunQueueFullError, boundedSetting } from "./run-gate.js";
-import { ExtraMemoryStore, EXTRA_MEMORY_SECTION } from "../agent/extra-memory.js";
 import { mainMemoryFile } from "../agent/memory-paths.js";
 import { fileToolConfig, FILE_TOOL_NAMES, FILE_EXTENSIONS, type FileToolOptions } from "../file-tools/config.js";
 import { generatedFiles } from "../file-tools/outputs.js";
@@ -95,9 +92,6 @@ import { SYNC_MAX_FILE_BYTES, SYNC_MAX_RENDER_PIXELS } from "../knowledge-sync/c
 import { createPlanner, type Planner } from "../knowledge-sync/agent.js";
 import { createConverter, type Converter } from "../knowledge-sync/converter.js";
 import { SyncError, knowledgeLock } from "../knowledge-sync/core.js";
-import { MemoryAttachments } from "../memory-injection/attachments.js";
-import { MemoryInjectionService } from "../memory-injection/service.js";
-import { createMemoryPlanner, type MemoryPlanner } from "../memory-injection/planner.js";
 import { MemoryStore, MemoryOptimizerService, createDefaultOptimizerCaller, type OptimizerModelCaller } from "../memory/index.js";
 import { handleMemoryRoute } from "../memory/routes.js";
 
@@ -106,7 +100,7 @@ const MONTH = 30 * 86400000;
 class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }
 type ModelSettings = { apiKey: string; baseUrl: string; modelId: string; contextWindow: number; maxTokens: number };
 type RecordState = { userRoleStyle?: string; wecomUserId?: string; channel?: "mcp" | "http-api"; id: string; persistedFile?: string; session?: AgentSession; running: boolean; title: string; updated: string; context?: unknown; opening?: Promise<AgentSession>; cancelled?: boolean; activeRunId?: string; activeRunText?: string; mutating?: boolean; cancelQueued?: () => void };
-export interface WebOptions extends Pick<AgentConfigOptions, "windowsTools" | "ucrm"> { memoryOptimizer?: { callModel?: OptimizerModelCaller; now?: () => number }; memoryRecall?: AgentConfigOptions["memoryRecall"]; ones?: AgentConfigOptions["ones"]; compaction?: AgentConfigOptions["compaction"]; httpApi?: HttpApiOptions; knowledgeExport?: { tokens?: ExportToken[] }; firmware?: { client?: FirmwareClient; extractor?: FirmwareExtractor; pollMs?: number; publicBase?: string }; research?: { engine?: () => ResearchEngine; settings?: ResearchConfig }; wecomImport?: { reader: WecomReader; disk?: (bytes: number) => Promise<void> }; autoSyncSchedule?: Pick<SftpScheduleClient, "status" | "save">; wecomSchedule?: Pick<SftpScheduleClient, "status" | "save">; librarySchedule?: Pick<SftpScheduleClient, "status" | "save">; sftpSchedule?: Pick<SftpScheduleClient, "status" | "save">; memoryInjection?: { planner: () => MemoryPlanner }; sync?: { planner?: () => Planner; converter?: () => Converter; timeoutMs?: number }; cwd?: string; dataDir?: string; resourcesDir?: string; model?: Partial<ModelSettings>; admin?: { account: string; password: string }; fileTools?: FileToolOptions; webTools?: WebToolOptions; mcp?: McpOptions; bridgeToken?: string; publicUrl?: string; maxConcurrentRuns?: number; runQueueLimit?: number; }
+export interface WebOptions extends Pick<AgentConfigOptions, "windowsTools" | "ucrm"> { memoryOptimizer?: { callModel?: OptimizerModelCaller; now?: () => number }; ones?: AgentConfigOptions["ones"]; compaction?: AgentConfigOptions["compaction"]; httpApi?: HttpApiOptions; knowledgeExport?: { tokens?: ExportToken[] }; firmware?: { client?: FirmwareClient; extractor?: FirmwareExtractor; pollMs?: number; publicBase?: string }; research?: { engine?: () => ResearchEngine; settings?: ResearchConfig }; wecomImport?: { reader: WecomReader; disk?: (bytes: number) => Promise<void> }; autoSyncSchedule?: Pick<SftpScheduleClient, "status" | "save">; wecomSchedule?: Pick<SftpScheduleClient, "status" | "save">; librarySchedule?: Pick<SftpScheduleClient, "status" | "save">; sftpSchedule?: Pick<SftpScheduleClient, "status" | "save">; sync?: { planner?: () => Planner; converter?: () => Converter; timeoutMs?: number }; cwd?: string; dataDir?: string; resourcesDir?: string; model?: Partial<ModelSettings>; admin?: { account: string; password: string }; fileTools?: FileToolOptions; webTools?: WebToolOptions; mcp?: McpOptions; bridgeToken?: string; publicUrl?: string; maxConcurrentRuns?: number; runQueueLimit?: number; }
 
 export async function createWebServer(options: WebOptions = {}) {
   const cwd = path.resolve(options.cwd ?? process.cwd());
@@ -152,8 +146,6 @@ export async function createWebServer(options: WebOptions = {}) {
     catalogFilters: options.ucrm?.catalogFilters ?? catalogFilters({...diskEnv, ...process.env}),
   });
   const windowsToolsOptions = () => ({ enabled: subAgentRequested("windows-tools") && !subAgents["windows-tools"].unavailable });
-  const recallDefaults = memoryRecallConfig(options.memoryRecall, { ...diskEnv, ...process.env });
-  const recallConfig = () => ({ ...recallDefaults, enabled: agentSettings.memoryRecall?.enabled ?? recallDefaults.enabled });
   const compactionConfig = chatCompactionConfig(options.compaction, { ...diskEnv, ...process.env }, settings);
   const csrf = randomBytes(24).toString("hex");
   const webConfig = webToolConfig(options.webTools, settings, { ...diskEnv, ...process.env });
@@ -165,7 +157,7 @@ export async function createWebServer(options: WebOptions = {}) {
   const agentSettingsResponse = () => {
     const { subAgents: _subAgents, ...preferences } = agentSettings;
     return {
-      settings: { ...preferences, memoryRecall: { enabled: recallConfig().enabled } },
+      settings: preferences,
       reasoningSupported: isDeepSeekModel(settings),
       webToolsConfigured: Boolean(webConfig.apiKey),
       firmwareConfigured: Boolean(options.firmware?.client || firmwareOptions.baseUrl && firmwareOptions.token),
@@ -260,9 +252,6 @@ export async function createWebServer(options: WebOptions = {}) {
   const wecomImports = new WecomImportService({ dataDir, config: wecomConfig(cwd, dataDir, syncEnv), ...options.wecomImport });
   await wecomImports.init();
   const wecomSchedule = options.wecomSchedule ?? new SftpScheduleClient(undefined, "wecom");
-  const memoryInjection = new MemoryInjectionService({dataDir, attachments: new MemoryAttachments(dataDir, () => fileConfig), modelId: () => settings.modelId, redact,
-    planner: options.memoryInjection?.planner ?? (() => createMemoryPlanner({model: {...settings}, effort: agentSettings.effort, workDir: path.join(dataDir, "memory-injection", "agent"), dataDir, acquire: signal => runGate.acquire(signal)}))});
-  await memoryInjection.init();
   const memoryOptimizer = new MemoryOptimizerService({
     dataDir,
     callModel: options.memoryOptimizer?.callModel ?? createDefaultOptimizerCaller(dataDir, () => ({ ...settings })),
@@ -284,7 +273,7 @@ export async function createWebServer(options: WebOptions = {}) {
   const getRuntime = async () => {
     if (!configured()) throw new HttpError(409, "Set BASE_URL, MODEL_ID, and API_KEY in .env, then restart the service.");
     if (!initializing) {
-      const config: AgentConfigOptions = { cwd, dataDir, resourcesDir, model: settings, ones: onesOptions(), windowsTools: windowsToolsOptions(), ucrm: ucrmOptions(), memoryRecall: recallConfig(), compaction: compactionConfig, fileTools: fileConfig, libraryLinksEnabled: agentSettings.libraryLinks.enabled, firmwareEnabled: agentSettings.firmware?.enabled ?? false, webTools: webConfig };
+      const config: AgentConfigOptions = { cwd, dataDir, resourcesDir, model: settings, ones: onesOptions(), windowsTools: windowsToolsOptions(), ucrm: ucrmOptions(), compaction: compactionConfig, fileTools: fileConfig, libraryLinksEnabled: agentSettings.libraryLinks.enabled, firmwareEnabled: agentSettings.firmware?.enabled ?? false, webTools: webConfig };
       initializing = AgentRuntime.create(config).then(value => runtime = value).catch(error => { initializing = undefined; throw error; });
     }
     return initializing;
@@ -661,62 +650,12 @@ export async function createWebServer(options: WebOptions = {}) {
         if (url.pathname === "/api/prompt/preview" && method === "POST") {
           const body = await readBody(req, 262144);
           if (Object.keys(body).some(k => !["instructions", "mode"].includes(k)) || !["standard", "mcp"].includes(body.mode)) throw new HttpError(400, "Provide instructions and standard or mcp mode.");
-          const config = resolveConfig({cwd,dataDir,resourcesDir,ones:onesOptions(),windowsTools:windowsToolsOptions(),ucrm:ucrmOptions(),memoryRecall:recallConfig(),model:{...settings,apiKey:settings.apiKey || "preview-only",baseUrl:settings.baseUrl || "https://preview.invalid",modelId:settings.modelId || "not-configured"},fileTools:fileConfig,webTools:webConfig,libraryLinksEnabled:agentSettings.libraryLinks.enabled,firmwareEnabled:agentSettings.firmware?.enabled ?? false});
+          const config = resolveConfig({cwd,dataDir,resourcesDir,ones:onesOptions(),windowsTools:windowsToolsOptions(),ucrm:ucrmOptions(),model:{...settings,apiKey:settings.apiKey || "preview-only",baseUrl:settings.baseUrl || "https://preview.invalid",modelId:settings.modelId || "not-configured"},fileTools:fileConfig,webTools:webConfig,libraryLinksEnabled:agentSettings.libraryLinks.enabled,firmwareEnabled:agentSettings.firmware?.enabled ?? false});
           const release = await knowledgeLock(path.join(dataDir,"urovo-product-expert")).read();
           try { return json(res, 200, {...await previewPrompt(config,body.mode === "mcp",body.instructions), reasoning: isDeepSeekModel(settings) ? agentSettings.effort : "provider-default"}); }
           finally { release(); }
         }
         throw new HttpError(405, "Unsupported prompt operation.");
-      }
-      if (url.pathname.startsWith("/api/memory-injection/")) {
-        if (machine) throw new HttpError(403, "Main memory requires administrator login.");
-        if (url.pathname === "/api/memory-injection/download" && method === "GET") {
-          if (url.search) throw new HttpError(400, "Memory download does not accept path or query parameters.");
-          const bytes = await memoryInjection.download();
-          res.writeHead(200, {"Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": 'attachment; filename="MEMORY.md"', "Content-Length": bytes.length});
-          res.end(bytes); return;
-        }
-        if (url.pathname === "/api/memory-injection/download-extra" && method === "GET") {
-          if (url.search) throw new HttpError(400, "Memory download does not accept query parameters.");
-          const bytes = await new ExtraMemoryStore(dataDir).download();
-          res.writeHead(200, {"Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": 'attachment; filename="MEMORY_EXTRA.md"', "Content-Length": bytes.length, "Cache-Control": "no-store"});
-          res.end(bytes); return;
-        }
-        const memoryFile = url.pathname.match(/^\/api\/memory-injection\/files\/(main|extra)$/);
-        if (memoryFile) {
-          if (url.search) throw new HttpError(400, "The memory editor does not accept query parameters or paths.");
-          res.setHeader("Cache-Control", "no-store");
-          const extra = new ExtraMemoryStore(dataDir);
-          if (method === "GET") return json(res, 200, await (memoryFile[1] === "main" ? memoryInjection.editorSnapshot() : extra.editorSnapshot()));
-          if (method !== "PUT") throw new HttpError(405, "Use GET or PUT for the memory editor.");
-          const body = await readBody(req, 16 * 1024 * 1024);
-          if (Object.keys(body).some(k => !["text", "revision"].includes(k))) throw new HttpError(400, "Only text and revision are accepted.");
-          if (memoryFile[1] === "main") return json(res, 200, await memoryInjection.edit(body.text, body.revision));
-          try { return json(res, 200, await extra.replace(body.text, body.revision)); }
-          catch (error) { throw new HttpError(String((error as Error).message).startsWith("MEMORY_CONFLICT:") ? 409 : 400, (error as Error).message); }
-        }
-        if (url.pathname === "/api/memory-injection/attachments" && method === "POST") {
-          if ([...url.searchParams.keys()].some(key => key !== "name")) throw new HttpError(400, "Only a filename is accepted.");
-          return json(res, 201, await memoryInjection.uploadAttachment(url.searchParams.get("name") ?? "", req));
-        }
-        const attachmentMatch = url.pathname.match(/^\/api\/memory-injection\/attachments\/([a-f0-9-]{36})$/);
-        if (attachmentMatch && method === "DELETE") {
-          if (url.search) throw new HttpError(400, "Only the attachment ID is accepted.");
-          return json(res, 200, await memoryInjection.removeAttachment(attachmentMatch[1]));
-        }
-        if (url.pathname === "/api/memory-injection/previews" && method === "POST") {
-          const body = await readBody(req);
-          if (!("prompt" in body) || Object.keys(body).some(key => !["prompt", "attachmentId"].includes(key))) throw new HttpError(400, "Only a prompt and one optional attachmentId are accepted.");
-          return json(res, 202, await memoryInjection.preview(body.prompt, body.attachmentId));
-        }
-        const match = url.pathname.match(/^\/api\/memory-injection\/previews\/([a-f0-9-]{36})(\/confirm)?$/);
-        if (match && method === "GET" && !match[2]) return json(res, 200, await memoryInjection.get(match[1]!));
-        if (match && method === "POST" && match[2]) {
-          const body = await readBody(req);
-          if (Object.keys(body).length) throw new HttpError(400, "Confirmation accepts only the saved preview ID.");
-          return json(res, 202, await memoryInjection.confirm(match[1]!));
-        }
-        throw new HttpError(404, "Memory operation not found.");
       }
       if (url.pathname.startsWith("/api/library-import/")) {
         if (machine) throw new HttpError(403, "Imports require administrator login.");
@@ -961,14 +900,9 @@ export async function createWebServer(options: WebOptions = {}) {
           next.subAgents = agentSettings.subAgents;
           next.mcp ??= agentSettings.mcp;
           next.firmware ??= agentSettings.firmware;
-          next.memoryRecall ??= agentSettings.memoryRecall;
           if (next.mcp?.enabled && !mcpAccess.configured) throw new HttpError(400, "Set MCP_API_KEY in .env and restart the service before enabling MCP.");
           if (!isDeepSeekModel(settings) && next.effort !== agentSettings.effort) throw new HttpError(400, "This model does not support reasoning-level changes. Tool switches remain available.");
           if (WEB_TOOL_NAMES.some(name => next.webTools.tools[name]) && !webConfig.apiKey) throw new HttpError(400, "Online tools require a DeepSeek key. Direct DeepSeek connections reuse API_KEY; otherwise set DEEPSEEK_API_KEY in .env and restart the service.");
-          if (next.memoryRecall?.enabled && !recallConfig().enabled) {
-            try { fullMemory(await memorySnapshot(dataDir)); }
-            catch (error) { throw new HttpError(400, `Memory recall could not read the memory files. ${redact(error)}`); }
-          }
           await agentSettingsStore.save(next);
           await resetRuntime();
           agentSettings = next; applyAgentSettings(); mcpOptions.enabled = next.mcp?.enabled ?? mcpOptions.enabled;
@@ -1225,13 +1159,9 @@ export async function createWebServer(options: WebOptions = {}) {
                   send("tool_progress", {id: `${event.toolCallId}:${id}`, name, state, agent: "ones"});
                 }
               }
-              if (event.type === "tool_execution_update" && event.toolName === "recall_memory") {
-                const text = (event.partialResult as {details?: {memoryNotice?: string}})?.details?.memoryNotice;
-                if (text) send("notice", {text, agent: "memory"});
-              }
               if (event.type === "tool_execution_end") {
                 recordSubAgentResult(metric, event.result);
-                const result = event.result as { details?: { metrics?: { vision?: { cached?: boolean; usage?: unknown }[] }; onesTask?: {status?: string}; memoryTask?: {status?: string}; windowsToolsTask?: {status?: string}; ucrmTask?: {status?: string} } };
+                const result = event.result as { details?: { metrics?: { vision?: { cached?: boolean; usage?: unknown }[] }; onesTask?: {status?: string}; windowsToolsTask?: {status?: string}; ucrmTask?: {status?: string} } };
                 for (const vision of result?.details?.metrics?.vision ?? []) {
                   if (vision.cached) continue;
                   metric.usage!.requests++;
@@ -1248,7 +1178,7 @@ export async function createWebServer(options: WebOptions = {}) {
                 const start = toolStarts.get(event.toolCallId);
                 if (timing && start !== undefined) { timing.finishedAt = new Date().toISOString(); timing.elapsedMs = Math.round(performance.now() - start); }
                 saveRunMetric(session, metric);
-                const subTaskStatus = result?.details?.onesTask?.status ?? result?.details?.memoryTask?.status ?? result?.details?.windowsToolsTask?.status ?? result?.details?.ucrmTask?.status;
+                const subTaskStatus = result?.details?.onesTask?.status ?? result?.details?.windowsToolsTask?.status ?? result?.details?.ucrmTask?.status;
                 const childFailed = machine && /^(failed|cancelled|interrupted)$/.test(subTaskStatus ?? "");
                 send("tool", { id: event.toolCallId, name: event.toolName, state: event.isError || childFailed ? "error" : "done", elapsedMs: timing?.elapsedMs });
               }
@@ -1320,9 +1250,6 @@ export async function createWebServer(options: WebOptions = {}) {
         "/login.js": [path.join(resourcesDir, "web/login.js"), "text/javascript; charset=utf-8"],
         "/prompt.js": [path.join(resourcesDir, "web/prompt.js"), "text/javascript; charset=utf-8"],
         "/prompt.css": [path.join(resourcesDir, "web/prompt.css"), "text/css; charset=utf-8"],
-        "/memory-editor.js": [path.join(resourcesDir, "web/memory-editor.js"), "text/javascript; charset=utf-8"],
-        "/memory-injection.js": [path.join(resourcesDir, "web/memory-injection.js"), "text/javascript; charset=utf-8"],
-        "/memory-injection.css": [path.join(resourcesDir, "web/memory-injection.css"), "text/css; charset=utf-8"],
         "/app.js": [path.join(resourcesDir, "web/app.js"), "text/javascript; charset=utf-8"],
         "/sync-overview.js": [path.join(resourcesDir, "web/sync-overview.js"), "text/javascript; charset=utf-8"],
         "/sync-overview.css": [path.join(resourcesDir, "web/sync-overview.css"), "text/css; charset=utf-8"],
@@ -1354,7 +1281,6 @@ export async function createWebServer(options: WebOptions = {}) {
     const libraryClosing = libraryImports.close();
     const sftpClosing = sftpSync.close();
     const syncClosing = synchronize.close();
-    const memoryClosing = memoryInjection.close();
     const optimizerClosing = memoryOptimizer.close();
     await Promise.all([mcp?.close(), httpApiService?.close()]);
     await Promise.allSettled([...records.values()].filter(r => r.running).map(r => { r.cancelQueued?.(); return r.session?.abort(); }));
@@ -1363,7 +1289,6 @@ export async function createWebServer(options: WebOptions = {}) {
     await sftpClosing;
     await syncClosing;
     await autoSync.wait();
-    await memoryClosing;
     await optimizerClosing;
     await syncNotifications.refresh().catch(() => {}); await syncNotifications.close();
     await syncGroupNotifications.refresh().catch(() => {}); await syncGroupNotifications.close();

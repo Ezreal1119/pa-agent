@@ -89,7 +89,7 @@ function showContext(context) {
   const valid = context.skills?.length === 1 && context.skills.every(skill => skill.skillCopies === 1 && skill.memoryCopies === 1) && context.extraMemoryCopies === 1;
   $('injection-status').classList.toggle('verified', valid);
   $('injection-status').querySelector('strong').textContent = valid ? 'Injected for this run · One copy each' : 'Check resource injection for this run';
-  $('injection-status').querySelector('small').textContent = valid ? 'One copy each of product skill, product memory, and extra memory; UMS loads on demand' : 'Skill or memory copies in this request differ from the expected counts';
+  $('injection-status').querySelector('small').textContent = valid ? 'One copy each of product skill and compiled enterprise memory; UMS loads on demand' : 'Skill or memory copies in this request differ from the expected counts';
   $('request-count').textContent = String(context.requests);
   $('payload-size').textContent = bytes(context.payloadBytes);
   $('applied-effort').textContent = context.thinking === 'disabled' ? 'Fast · Reasoning off' : context.effort ? `${effortLabels[context.effort] || context.effort} · ${context.effort}` : 'Provider default';
@@ -98,7 +98,7 @@ function showContext(context) {
 function renderActivity() {
   $('activity').replaceChildren();
   if (!state.activities.length) { const p = document.createElement('p'); p.textContent = 'Tool activity appears when you ask a question.'; $('activity').append(p); return; }
-  const labels = { read: 'Read files', grep: 'Search contents', find: 'Find files', ls: 'List directories', memory: 'Manage extra memory', memory_add: 'Legacy memory add', memory_edit: 'Legacy memory edit', memory_delete: 'Legacy memory delete', bash: 'Legacy command', edit: 'Legacy edit', write: 'Legacy write' };
+  const labels = { read: 'Read files', grep: 'Search contents', find: 'Find files', ls: 'List directories', memory: 'Manage enterprise memory', memory_add: 'Legacy memory add', memory_edit: 'Legacy memory edit', memory_delete: 'Legacy memory delete', bash: 'Legacy command', edit: 'Legacy edit', write: 'Legacy write' };
   for (const item of state.activities.slice(-10)) {
     const row = document.createElement('div'); row.className = `activity-row ${item.state}`;
     row.append(document.createElement('span'));
@@ -440,7 +440,6 @@ async function openSettings() {
     const [data, mcp] = await Promise.all([api('/api/agent-settings'), api('/api/mcp/settings')]);
     renderMcpSettings(mcp);
     $('global-effort').value = data.settings.effort; $('global-effort').disabled = !data.reasoningSupported;
-    $('memory-recall-enabled').checked = data.settings.memoryRecall?.enabled ?? false;
     $('effort-support').textContent = data.reasoningSupported ? 'Fast, Standard, Thorough, and Deep research. Lower levels suit simple questions.' : 'This model uses the provider’s default reasoning settings. Tool switches remain available.';
     $('web-search-enabled').checked = data.settings.webTools.tools.search;
     $('web-fetch-enabled').checked = data.settings.webTools.tools.fetch;
@@ -541,7 +540,7 @@ $('settings-form').addEventListener('submit', async event => {
   event.preventDefault(); if (mcpSaving) return; $('settings-save').disabled = true; $('mcp-enabled').disabled = true; $('settings-error').hidden = true;
   try {
     const tools = Object.fromEntries([...$('file-tool-toggles').querySelectorAll('input')].map(input => [input.dataset.fileTool, input.checked]));
-    await api('/api/agent-settings', { method: 'PUT', body: JSON.stringify({ effort: $('global-effort').value, memoryRecall: { enabled: $('memory-recall-enabled').checked }, webTools: { tools: { search: $('web-search-enabled').checked, fetch: $('web-fetch-enabled').checked } }, libraryLinks: { enabled: $('library-links-enabled').checked }, firmware: { enabled: $('firmware-enabled').checked }, fileTools: { tools } }) });
+    await api('/api/agent-settings', { method: 'PUT', body: JSON.stringify({ effort: $('global-effort').value, webTools: { tools: { search: $('web-search-enabled').checked, fetch: $('web-fetch-enabled').checked } }, libraryLinks: { enabled: $('library-links-enabled').checked }, firmware: { enabled: $('firmware-enabled').checked }, fileTools: { tools } }) });
     dialog.close(); await refreshStatus(); toast('Agent settings saved. Changes apply to subsequent requests.');
   } catch (error) { $('settings-error').textContent = error.message; $('settings-error').hidden = false; }
   finally { $('settings-save').disabled = false; $('mcp-enabled').disabled = false; }

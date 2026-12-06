@@ -14,7 +14,6 @@ export interface WebAgentSettings {
   mcp?: { enabled: boolean };
   libraryLinks: { enabled: boolean };
   firmware?: { enabled: boolean };
-  memoryRecall?: { enabled: boolean };
   subAgents?: SubAgentSwitches;
   webTools: { tools: Record<WebToolName, boolean> };
   fileTools: { tools: Record<FileToolName, boolean> };
@@ -27,18 +26,16 @@ function toolPreferences<T extends string>(input: unknown, names: readonly T[], 
 }
 export function validateAgentSettings(input: unknown): WebAgentSettings {
   const value = input as WebAgentSettings;
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !["effort", "fileTools", "libraryLinks", "webTools", "mcp", "firmware", "memoryRecall", "subAgents"].includes(key)) || !isReasoningMode(value.effort)) throw new Error("Select a valid reasoning level.");
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !["effort", "fileTools", "libraryLinks", "webTools", "mcp", "firmware", "subAgents"].includes(key)) || !isReasoningMode(value.effort)) throw new Error("Select a valid reasoning level.");
   if (value.firmware !== undefined && (!value.firmware || typeof value.firmware !== "object" || Array.isArray(value.firmware) || Object.keys(value.firmware).some(key => key !== "enabled") || typeof value.firmware.enabled !== "boolean")) throw new Error("Provide a valid firmware tool switch.");
   if (value.mcp !== undefined && (!value.mcp || typeof value.mcp !== "object" || Array.isArray(value.mcp) || Object.keys(value.mcp).some(key => key !== "enabled") || typeof value.mcp.enabled !== "boolean")) throw new Error("Provide a valid MCP switch.");
-  const recall = value.memoryRecall;
-  if (recall !== undefined && (!recall || typeof recall !== "object" || Array.isArray(recall) || Object.keys(recall).some(key => key !== "enabled") || typeof recall.enabled !== "boolean")) throw new Error("Provide a valid memory recall switch.");
   const fileTools = toolPreferences(value.fileTools, FILE_TOOL_NAMES, "file");
   const links = value.libraryLinks;
   // Settings saved before the library switch existed retain their enabled behavior.
   if (links !== undefined && (!links || typeof links !== "object" || Array.isArray(links) || Object.keys(links).some(key => key !== "enabled") || typeof links.enabled !== "boolean")) throw new Error("Provide a valid library link tool switch.");
   const webTools = value.webTools === undefined ? defaultWebToolSettings() : toolPreferences(value.webTools, WEB_TOOL_NAMES, "online");
   const subAgents = value.subAgents === undefined ? {} : { subAgents: validateSubAgentSwitches(value.subAgents) };
-  return { effort: value.effort, ...(value.mcp ? { mcp: { enabled: value.mcp.enabled } } : {}), ...(value.firmware ? { firmware: { enabled: value.firmware.enabled } } : {}), ...(recall ? { memoryRecall: { enabled: recall.enabled } } : {}), ...subAgents, webTools, libraryLinks: { enabled: links?.enabled ?? true }, fileTools };
+  return { effort: value.effort, ...(value.mcp ? { mcp: { enabled: value.mcp.enabled } } : {}), ...(value.firmware ? { firmware: { enabled: value.firmware.enabled } } : {}), ...subAgents, webTools, libraryLinks: { enabled: links?.enabled ?? true }, fileTools };
 }
 export class AgentSettingsStore {
   readonly file: string;
@@ -53,7 +50,14 @@ export class AgentSettingsStore {
   }
   async load(fallback: WebAgentSettings): Promise<WebAgentSettings> {
     await this.check();
-    try { return validateAgentSettings(JSON.parse(await fs.readFile(this.file, "utf8"))); }
+    try {
+      const parsed = JSON.parse(await fs.readFile(this.file, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "memoryRecall" in parsed) {
+        const { memoryRecall: _legacyRecall, ...rest } = parsed as Record<string, unknown>;
+        return validateAgentSettings(rest);
+      }
+      return validateAgentSettings(parsed);
+    }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return validateAgentSettings(fallback); throw error; }
   }
   async save(settings: WebAgentSettings): Promise<void> {

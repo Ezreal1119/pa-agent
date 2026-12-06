@@ -1113,18 +1113,20 @@ export class MemoryStore {
     ).length;
   }
 
-  /** Mark entries matching changed product directories/files as dirty when `Synchronize` publishes new docs. */
+  /** Mark non-index entries explicitly referencing changed official files as dirty when `Synchronize` publishes new docs. */
   async markDirtyForPaths(relPaths: readonly string[]): Promise<void> {
     if (!(await this.hasPersistedStore()) || !relPaths.length) return;
     await this.enqueue(async () => {
       const state = await this.loadState();
-      const lowered = relPaths.map(p => p.toLowerCase());
+      const lowered = relPaths.map(p => p.replace(/\\/g, "/").toLowerCase());
       let changed = false;
       const next = state.entries.map(entry => {
-        if (entry.status !== "active" || entry.locked) return entry;
-        const hitRef = entry.refs.some(r => lowered.some(p => p.endsWith(r.path.toLowerCase()) || r.path.toLowerCase().endsWith(p)));
-        const hitScope = entry.scope.some(s => s.length >= 3 && lowered.some(p => p.includes(`/${s.toLowerCase()}/`) || p.includes(`/${s.toLowerCase()}.md`)));
-        if (!hitRef && !hitScope) return entry;
+        if (entry.status !== "active" || entry.kind === "index" || entry.locked) return entry;
+        const hitRef = entry.refs.some(r => {
+          const refLower = r.path.replace(/\\/g, "/").toLowerCase();
+          return lowered.some(p => p === refLower || p.endsWith(`/${refLower}`) || refLower.endsWith(`/${p}`));
+        });
+        if (!hitRef) return entry;
         changed = true;
         return { ...entry, dirtyReason: "sync_publication" };
       });

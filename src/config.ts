@@ -1,4 +1,3 @@
-import { memoryRecallConfig, type MemoryRecallOptions } from "./memory-recall/config.js";
 import "dotenv/config";
 import { onesConfig, type OnesConfig, type OnesOptions } from "./ones-agent/config.js";
 import { ucrmConfig, type UcrmOptions } from "./ucrm/config.js";
@@ -39,7 +38,6 @@ export interface AgentConfig {
   ones: OnesConfig;
   windowsTools: ReturnType<typeof windowsToolsConfig>;
   ucrm: ReturnType<typeof ucrmConfig>;
-  memoryRecall: ReturnType<typeof memoryRecallConfig>;
 }
 
 export interface AgentConfigOptions {
@@ -56,7 +54,6 @@ export interface AgentConfigOptions {
   ones?: OnesOptions;
   windowsTools?: { enabled?: boolean };
   ucrm?: UcrmOptions;
-  memoryRecall?: MemoryRecallOptions;
 }
 
 function required(value: string | undefined, name: string): string {
@@ -112,7 +109,6 @@ export function resolveConfig(options: AgentConfigOptions = {}): AgentConfig {
     webTools: webToolConfig(options.webTools, { baseUrl, apiKey: required(options.model?.apiKey ?? process.env.API_KEY, "API_KEY") }),
     model,
     compaction: chatCompactionConfig(options.compaction, process.env, model),
-    memoryRecall: memoryRecallConfig(options.memoryRecall),
     ones: onesConfig(path.resolve(options.resourcesDir ?? path.join(packageRoot, "resources")), model, options.ones),
     ucrm: ucrmConfig(path.resolve(options.resourcesDir ?? path.join(packageRoot, "resources")), dataDir, options.ucrm),
     windowsTools: windowsToolsConfig(path.resolve(options.resourcesDir ?? path.join(packageRoot, "resources")), dataDir, options.windowsTools?.enabled),

@@ -1,5 +1,5 @@
-import {writeMemory, recallFixtureReply, memoryRequest} from "./memory-recall-fixture.mjs";
 import {memoryFixturePath} from './memory-fixtures.mjs';
+import {MemoryStore} from '../dist/memory/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -402,7 +402,9 @@ test('HTTP API cancellation propagates to ONES and preserves stable terminal usa
 
 test('unified Enterprise Memory is injected across all four chat entry points while MCP and HTTP API stay read-only', async t => {
  const f = await fixture(t, {}, {ones:{enabled:false}});
- await writeMemory(f.dataDir);
+ const store = new MemoryStore(f.dataDir);
+ await store.rememberFact({ kind:'fact', domain:'product', scope:['SQ29M','R01'], text:'SQ29M R01 仅支持 M7 协议。', actor:'admin:web', trust:'T1' });
+ await store.rememberFact({ kind:'fact', domain:'product', scope:['SQ29M'], text:'SQ29M 仅客户测试版开放蓝牙调试。', actor:'admin:web', trust:'T1' });
  f.setModel((body,res)=>streamReply(res,{text:'已根据精简企业记忆核对。'}));
  const question="SQ29M R01 支持什么协议？";
  const start = f.requests.length;

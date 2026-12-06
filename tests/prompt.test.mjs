@@ -280,7 +280,7 @@ test("administrator prompt API previews actual resources without sessions/model 
   const html = await (await req("/")).text();
   assert.ok(
     html.indexOf('id="prompt-open"') <
-      html.indexOf('id="memory-injection-open"'),
+      html.indexOf('id="memory-observatory-open"'),
   );
   await app.close();
   base = await start();

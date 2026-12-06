@@ -688,3 +688,114 @@ test('1 GiB archive cap, patch_archive/retire_archive/distill_fact boundaries, a
     'Critical errata must NEVER be auto-demoted due to inactivity',
   );
 });
+
+test('Operational safeguards: narrow markDirtyForPaths, strict candidate quarantine, and stale preview superseding', async t => {
+  const { dataDir } = await createWorkspaceFixture(t);
+  const store = new MemoryStore(dataDir);
+  const docRel = 'urovo-product-expert/products/dt50/spec.md';
+  await fs.mkdir(path.join(dataDir, path.dirname(docRel)), { recursive: true });
+  await fs.writeFile(path.join(dataDir, docRel), '# DT50 Spec\n\nBattery 4300mAh\n', 'utf8');
+
+  const refFact = await store.rememberFact({
+    kind: 'fact',
+    domain: 'product',
+    scope: ['DT50'],
+    text: 'DT50 低温电池选配 4000mAh',
+    refs: [{ type: 'file', path: docRel }],
+    actor: 'admin:web',
+    trust: 'T1',
+  });
+  const unrefFact = await store.rememberFact({
+    kind: 'fact',
+    domain: 'product',
+    scope: ['DT50'],
+    text: 'DT50 内部主板代号 SQ53',
+    actor: 'admin:web',
+    trust: 'T1',
+  });
+  const idx = await store.upsertIndex({
+    scope: ['DT50'],
+    clue: 'DT50 官方规格书',
+    ref: { type: 'file', path: docRel, docDate: '2026-12-01' },
+    trust: 'T2',
+    actor: 'admin:web',
+  });
+  const untrustedCandidate = await store.rememberFact({
+    kind: 'fact',
+    domain: 'product',
+    scope: ['DT50'],
+    text: '未经管理员审核的企业微信外部候选记忆',
+    actor: 'wecom:untrusted_user',
+    trust: 'T3',
+    status: 'candidate',
+  });
+
+  // Clear initial dirtyReason on refFact/unrefFact so markDirtyForPaths starts from clean entries
+  const seeded = await store.loadState();
+  await store.applyOptimizerResult({
+    baseRevision: seeded.revision,
+    entries: seeded.entries.map(e => (e.status === 'active' ? { ...e, compiled: true, dirtyReason: null } : e)),
+    mode: 'nightly',
+    summary: 'Seed clean baseline before sync',
+  });
+
+  // 1. markDirtyForPaths must ONLY mark active non-index entries with matching refs
+  await store.markDirtyForPaths([docRel]);
+  const dirtyState = await store.loadState();
+  assert.equal(dirtyState.entries.find(e => e.id === refFact.entry.id)?.dirtyReason, 'sync_publication');
+  assert.equal(dirtyState.entries.find(e => e.id === unrefFact.entry.id)?.dirtyReason ?? null, null);
+  assert.equal(dirtyState.entries.find(e => e.id === idx.entry.id)?.dirtyReason ?? null, null);
+
+  const optimizer = new MemoryOptimizerService({
+    dataDir,
+    callModel: async (_sys, payload) => {
+      if (payload.entries) {
+        return {
+          parsed: {
+            decisions: payload.entries.map(e => ({
+              type: 'keep_or_merge',
+              sourceIds: [e.id],
+              reason: '压紧为电报体',
+              merged: { kind: e.kind, domain: e.domain, scope: e.scope, asOf: e.asOf, text: e.text },
+            })),
+          },
+          inputTokens: 40,
+          outputTokens: 30,
+        };
+      }
+      return { parsed: { outcome: 'keep', reason: '补充信息保留' }, inputTokens: 20, outputTokens: 15 };
+    },
+  });
+  await optimizer.init();
+  t.after(() => optimizer.close());
+
+  // 2. Generate two bootstrap previews back-to-back -> older preview is automatically superseded
+  const preview1 = await optimizer.startRun('bootstrap');
+  for (let i = 0; i < 50 && (await optimizer.getRun(preview1.id)).status === 'running'; i++) {
+    await new Promise(r => setTimeout(r, 20));
+  }
+  assert.equal((await optimizer.getRun(preview1.id)).status, 'ready_to_confirm');
+
+  const preview2 = await optimizer.startRun('bootstrap');
+  for (let i = 0; i < 50 && (await optimizer.getRun(preview2.id)).status === 'running'; i++) {
+    await new Promise(r => setTimeout(r, 20));
+  }
+  assert.equal((await optimizer.getRun(preview2.id)).status, 'ready_to_confirm');
+  assert.equal((await optimizer.getRun(preview1.id)).status, 'cancelled', 'Older preview must be auto-cancelled');
+
+  await optimizer.confirmRun(preview2.id);
+
+  // 3. Run silent nightly optimization -> untrusted candidate MUST remain quarantined as `candidate`
+  const nightly = await optimizer.startRun('nightly');
+  for (let i = 0; i < 50 && (await optimizer.getRun(nightly.id)).status === 'running'; i++) {
+    await new Promise(r => setTimeout(r, 20));
+  }
+  assert.equal((await optimizer.getRun(nightly.id)).status, 'committed');
+
+  const finalState = await store.loadState();
+  assert.equal(
+    finalState.entries.find(e => e.id === untrustedCandidate.entry.id)?.status,
+    'candidate',
+    'Untrusted candidate must remain quarantined until manual admin approval',
+  );
+});

@@ -5,8 +5,8 @@
   <meta name="description" content="Product Expert workspace for product knowledge, UMS, and conversations.">
   <title>Product Expert · Workspace</title>
   <link rel="icon" type="image/png" href="/favicon.png?v=patrick-1">
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/memory-injection.css"><link rel="stylesheet" href="/prompt.css"><link rel="stylesheet" href="/sync-overview.css">
-  <script defer src="/vendor/marked.js"></script><script defer src="/vendor/purify.js"></script><script defer src="/app.js"></script><script defer src="/memory-injection.js"></script><script defer src="/memory-editor.js"></script><script defer src="/prompt.js"></script><script defer src="/sync-overview.js"></script>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/prompt.css"><link rel="stylesheet" href="/sync-overview.css">
+  <script defer src="/vendor/marked.js"></script><script defer src="/vendor/purify.js"></script><script defer src="/app.js"></script><script defer src="/prompt.js"></script><script defer src="/sync-overview.js"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -20,7 +20,6 @@
         <div class="local-card"><span class="local-dot"></span><div>Knowledge workspace<small>Conversations retained for 30 days</small></div><span class="local-symbol">⌁</span></div>
         <button id="prompt-open" class="settings-button"><span>≡</span> Prompt <span class="settings-arrow">↗</span></button>
         <a id="memory-observatory-open" class="settings-button" href="/memory"><span>◈</span> Memory Observatory <span class="settings-arrow">↗</span></a>
-        <button id="memory-injection-open" class="settings-button"><span>◇</span> Memory Injection <span class="settings-arrow">↗</span></button>
         <a class="settings-button" href="/research"><span>◎</span> Industry research <span class="settings-arrow">↗</span></a>
         <a class="settings-button" href="/synchronize"><span>⇄</span> Synchronize <span class="settings-arrow">↗</span></a>
         <a id="contacts-open" class="settings-button" href="/wecom-contacts"><span>♧</span> WeCom contacts <span class="settings-arrow">↗</span></a>
@@ -88,7 +87,7 @@
           <div class="inspector-divider"></div>
           <div class="mini-heading">Default skills <span id="default-skill-count">01</span></div>
           <div id="skill-cards"></div><p id="ordinary-skill-status" class="window-description">ums-expert · On demand; no dedicated memory</p>
-          <div class="metric"><span>Extra memory · memory/MEMORY.md</span><strong id="extra-memory-ready">—</strong></div>
+          <div class="metric"><span>Enterprise memory · store.json</span><strong id="extra-memory-ready">—</strong></div>
           <div id="injection-status" class="injection-status"><span class="status-ring"></span><div><strong>Waiting for the first run</strong><small>Inspect injected copies in the actual request after a run</small></div></div>
           <div class="inspector-divider"></div>
           <div class="mini-heading">Conversation window <span>05</span></div>
@@ -128,7 +127,6 @@
       <label for="global-effort">Reasoning level</label>
       <select id="global-effort"><option value="off">Fast · Reasoning off</option><option value="low">Standard · Everyday questions</option><option value="high">Thorough · Complex analysis</option><option value="max">Deep research · Comprehensive analysis</option></select>
       <p id="effort-support" class="settings-help"></p>
-      <label class="file-tool-option"><span><strong>Memory recall</strong><code>recall_memory</code><small>On searches memory as needed. Off includes the full memory in each request.</small></span><input id="memory-recall-enabled" type="checkbox" role="switch" aria-label="Enable memory recall"></label>
       <section id="mcp-settings" aria-label="MCP settings">
         <label class="file-tool-option"><span><strong>MCP</strong><small>Changes apply immediately. Existing tasks continue when access is disabled.</small></span><input id="mcp-enabled" type="checkbox" role="switch" aria-label="Enable MCP"></label>
         <div class="mcp-settings-stats">
@@ -167,42 +165,6 @@
     <div id="prompt-preview" aria-label="Prompt composition preview"></div>
     <div id="prompt-discard" hidden><p>Discard unsaved changes?</p><button id="prompt-keep" type="button" class="secondary-button">Keep editing</button> <button id="prompt-discard-confirm" type="button" class="secondary-button">Discard changes</button></div>
     <div class="prompt-footer"><span id="prompt-status" role="status"></span><button id="prompt-reload" type="button" class="secondary-button">Reload</button><button id="prompt-cancel" type="button" class="secondary-button">Close</button><button id="prompt-save" type="button" class="primary-button">Save changes</button></div>
-  </dialog>
-  <dialog id="memory-editor-dialog" aria-labelledby="memory-editor-title">
-    <div class="dialog-heading"><div><span class="eyebrow">DIRECT MEMORY EDITOR</span><h2 id="memory-editor-title">Edit Memory</h2></div><button id="memory-editor-close" type="button" class="icon-close" aria-label="Close memory editor">×</button></div>
-    <p id="memory-editor-description" class="settings-help"></p>
-    <label for="memory-editor-text">Markdown source</label>
-    <textarea id="memory-editor-text" rows="18" spellcheck="false" aria-describedby="memory-editor-help"></textarea>
-    <p id="memory-editor-help" class="settings-help">Edit the complete file. Keep # Skill Memories, entry IDs and metadata in their existing format. Saves are validated and backed up; no AI is involved. Maximum 2 MiB.</p>
-    <p id="memory-editor-error" class="form-error" role="alert" hidden></p>
-    <div class="dialog-actions memory-editor-actions"><span id="memory-editor-status" role="status"></span><button id="memory-editor-reload" type="button" class="secondary-button">Reload</button><button id="memory-editor-cancel" type="button" class="secondary-button">Close</button><button id="memory-editor-save" type="button" class="primary-button">Save changes</button></div>
-  </dialog>
-  <dialog id="memory-injection-dialog" aria-labelledby="memory-injection-title">
-    <form id="memory-injection-form">
-      <div class="dialog-heading"><div><span class="eyebrow">MAIN BUSINESS MEMORY</span><h2 id="memory-injection-title">Memory Injection</h2></div><button id="memory-injection-close" type="button" class="icon-close" aria-label="Close memory injection">×</button></div>
-      <p class="dialog-copy">Describe what to remember, correct, or remove. Review the proposed changes before updating main memory. Extra memory stays separate.</p>
-      <label for="memory-injection-prompt">Your instructions</label>
-      <textarea id="memory-injection-prompt" rows="4" maxlength="16000" placeholder="Describe the facts to add, correct, or forget…" required></textarea>
-      <div class="memory-attachment-toolbar">
-        <button id="memory-injection-attach" type="button" class="secondary-button">Attach file</button>
-        <span class="settings-help">Optional · One image, document or UTF-8 text file · Up to 30 MB</span>
-        <input id="memory-injection-file" type="file" accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.txt,.md,.log,.java,.json,.csv,.xml,.yaml,.yml,.html,.js,.ts,.py,.sql,.c,.h,.cpp,.go,.rs" hidden>
-      </div>
-      <div id="memory-injection-attachment" class="memory-attachment" role="group" aria-label="Selected memory attachment" hidden>
-        <span class="memory-attachment-icon" aria-hidden="true">▤</span>
-        <span class="memory-attachment-info"><strong id="memory-injection-attachment-name"></strong><span id="memory-injection-attachment-size"></span></span>
-        <button id="memory-injection-attachment-remove" type="button" class="secondary-button">Remove</button>
-      </div>
-      <div class="memory-preview-toolbar"><span id="memory-injection-status" role="status">No changes until you confirm.</span><button id="memory-injection-preview" type="submit" class="secondary-button">Generate preview</button></div>
-      <p id="memory-injection-error" class="form-error" role="alert" hidden></p>
-      <section id="memory-injection-result" aria-label="Memory change preview" hidden>
-        <p id="memory-injection-summary"></p>
-        <ul id="memory-injection-questions" hidden></ul>
-        <div id="memory-injection-changes"></div>
-        <p id="memory-injection-usage" class="settings-help"></p>
-      </section>
-      <div class="dialog-actions memory-injection-actions"><div class="memory-file-actions"><button id="memory-injection-edit-main" type="button" class="secondary-button">Edit Memory</button><button id="memory-injection-edit-extra" type="button" class="secondary-button">Edit Extra Memory</button><button id="memory-injection-download" type="button" class="secondary-button">Download Memory File</button><button id="memory-injection-download-extra" type="button" class="secondary-button">Download Extra Memory</button></div><button id="memory-injection-cancel" type="button" class="secondary-button">Close</button><button id="memory-injection-confirm" type="button" class="primary-button" hidden>Confirm injection <span>↗</span></button></div>
-    </form>
   </dialog>
   <div id="toast" class="toast" role="alert" hidden></div>
 </body>
